@@ -100,6 +100,7 @@ test("CardDAV conditional CRUD, lost receipts, group separation and unknown-prop
   });
   const recovered = await run(m, "contacts_create_contact", f.ctx, input);
   assert.equal(recovered.verified, true);
+  assert.match([...provider.data.values()][0]!.data, /^N:;;;;\r?$/m);
   assert.equal(provider.writes, 1);
   const contact = await run(m, "contacts_get_contact", f.ctx, {
     id: recovered.resource.id,

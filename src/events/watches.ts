@@ -102,6 +102,7 @@ export interface Sample {
   version: string;
   senders?: string[];
   guard?: string;
+  digest?: string;
   mode?: number;
   identity?: string;
   local?: boolean;
@@ -111,6 +112,7 @@ export interface Sample {
   occurrence?: string;
 }
 export interface Snapshot {
+  legacyScope?: string;
   entries: Sample[];
   complete: boolean;
   scope: string;
@@ -183,11 +185,12 @@ function changedVersion(
         old.lastLocalVersion &&
         old.lastLocalVersion !== sample.version
       );
+    // iCloud changes ctime when syncing metadata. A guard change alone is not a content revision.
     if (
       sample.local &&
-      old.key === sample.key &&
-      old.mode === sample.mode &&
-      old.guard !== sample.guard
+      old.digest &&
+      sample.digest &&
+      old.digest !== sample.digest
     )
       return true;
   }
@@ -199,7 +202,12 @@ export function reconcile(w: WatchRecord, snapshot: Snapshot, now: number) {
     (w.checked > 0 && now - w.checked > 7 * 86400000) ||
     (w.spec.source === "mail" && w.health === "incomplete") ||
     (w.scope !== snapshot.scope && w.spec.source === "mail");
-  if (w.scope && w.scope !== snapshot.scope && w.spec.source !== "mail")
+  if (
+    w.scope &&
+    w.scope !== snapshot.scope &&
+    !(w.spec.source === "drive" && snapshot.legacyScope === w.scope) &&
+    w.spec.source !== "mail"
+  )
     throw Error("Watched scope changed identity.");
   const previous = baseline ? [] : w.resources;
   const byKey = new Map(previous.map((i) => [i.key, i]));

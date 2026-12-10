@@ -68,7 +68,10 @@ type HubRef = {
   backend: "icloud" | "mac-mail";
   account: string;
   folder: string;
-  ref: MailRef | { id: string; message_id: string };
+  ref:
+    | MailRef
+    | { id: string; message_id: string }
+    | { id: string; received: string };
 };
 const fieldsOf = (
   p: ParsedMail,
@@ -393,6 +396,15 @@ export class MailModule implements Module {
       r = this.reference(ctx, accountId, key);
     if (folder !== r.folder)
       throw new AppError("PERMISSION_DENIED", "Message outside watched inbox.");
+    if (r.backend === "mac-mail" && "received" in r.ref) {
+      const row = await this.mac(ctx, content ? "watch_read" : "watch_head", {
+        account_id: r.account,
+        folder,
+        id: r.ref.id,
+        expected_received: r.ref.received,
+      });
+      return this.view(r, row);
+    }
     if (content) return this.read(ctx, accountId, key);
     if (r.backend === "icloud") {
       const ref = r.ref as MailRef;
@@ -499,16 +511,16 @@ export class MailModule implements Module {
       folder,
     });
     return {
-      scope: folderId,
+      scope: "local-members-v2:" + folderId,
       complete: out.complete === true,
       coverage: "local_mail_snapshot",
       entries: out.items.map(
-        (r: { id: string; message_id: string; sender: string }) => {
+        (r: { id: string; received: string; sender: string }) => {
           const key = this.refs.encode("hub-message", {
             backend: account.backend,
             account: account.id,
             folder,
-            ref: { id: r.id, message_id: r.message_id },
+            ref: { id: r.id, received: r.received },
           });
           const addr = String(r.sender).match(/<([^<>]+)>$/)?.[1] ?? r.sender;
           return {

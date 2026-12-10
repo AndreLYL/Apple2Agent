@@ -437,6 +437,7 @@ export class ContactsModule implements Module {
           line("VERSION", "3.0"),
           line("UID", uid),
           line("FN", a.name),
+          { name: "N", head: "N", value: ";;;;" },
           line("END", "VCARD"),
         ];
         if (group)

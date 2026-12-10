@@ -94,18 +94,25 @@ export class AppleWatchSources implements WatchAdapter {
     });
     return () => watcher.close();
   }
-  private async driveScan(w: Drive, signal: AbortSignal): Promise<Snapshot> {
+  private async driveScan(
+    w: Drive,
+    signal: AbortSignal,
+    previous?: WatchRecord,
+  ): Promise<Snapshot> {
     const root = this.root(w, signal),
       ctx = this.app.context(signal);
+    const known = new Map(previous?.resources.map((item) => [item.key, item]));
     const directories = [""],
       entries: Sample[] = [];
-    let scope: string | undefined;
+    let scope: string | undefined = previous?.scope || undefined,
+      legacyScope: string | undefined;
     for (const folder of directories) {
       let after: string | null = null,
         stamp: string | undefined;
       do {
         const page: {
           scope: string;
+          legacy_scope: string;
           stamp: string;
           next: string | null;
           items: any[];
@@ -118,7 +125,9 @@ export class AppleWatchSources implements WatchAdapter {
           watch_scope: scope,
         });
         scope = page.scope;
+        legacyScope = page.legacy_scope;
         stamp = page.stamp;
+        const changed: Sample[] = [];
         for (const row of page.items) {
           const key = [folder, row.name].filter(Boolean).join("/");
           if (row.directory) {
@@ -127,20 +136,49 @@ export class AppleWatchSources implements WatchAdapter {
           }
           if (!matchesFile(key, w.extensions)) continue;
           const local = row.sync_state === "local";
-          entries.push({
+          const prior = known.get(key);
+          const ready = local && row.size <= 4194304;
+          const sample: Sample = {
             key,
+            digest: prior?.digest,
             identity: row.identity,
             guard: row.revision,
             mode: row.mode,
             version: row.content_version,
             local,
-            ready: local && row.size <= 4194304,
+            ready,
+          };
+          entries.push(sample);
+          if (
+            ready &&
+            previous?.initialized &&
+            (!prior || prior.guard !== row.revision || !prior.ready)
+          )
+            changed.push(sample);
+        }
+        if (changed.length) {
+          const { digests } = await this.native.call<{
+            digests: (string | null)[];
+          }>(ctx, "drive", "watch_digests", {
+            root,
+            watch_path: w.path,
+            watch_scope: scope,
+            items: changed.map((item) => ({
+              path: item.key,
+              revision: item.guard,
+            })),
           });
+          if (digests.length !== changed.length)
+            throw Error("Incomplete file digest page.");
+          for (const [index, item] of changed.entries()) {
+            item.digest = digests[index] ?? undefined;
+            item.ready = !!item.digest;
+          }
         }
         after = page.next;
       } while (after !== null);
     }
-    return { entries, scope: scope!, complete: true };
+    return { entries, scope: scope!, legacyScope, complete: true };
   }
   private call(name: string, args: unknown, signal: AbortSignal) {
     const tool = this.app.tools[name];
@@ -156,7 +194,7 @@ export class AppleWatchSources implements WatchAdapter {
     if (!this.supports(w.source)) throw Error("Source unavailable.");
     switch (w.source) {
       case "drive":
-        return this.driveScan(w, signal);
+        return this.driveScan(w, signal, previous);
       case "mail":
         return this.mail.inboxMembership(
           this.app.context(signal),
@@ -250,19 +288,29 @@ export class AppleWatchSources implements WatchAdapter {
         const version = String(info.revision).split(":").slice(0, 5).join(":");
         if (
           version !== item.version ||
-          (item.guard && item.guard !== info.revision) ||
+          (item.guard && item.guard !== info.revision && !item.digest) ||
           info.directory
         )
           return { status: "stale_revision" };
         if (content && (info.sync_state !== "local" || info.size > 4194304))
           return { status: "not_ready" };
-        const value = content
-          ? await this.native.call(ctx, "drive", "read", {
-              ...args,
-              expected_revision: info.revision,
-              download: false,
-            })
-          : info;
+        const checkHash = !!item.digest && item.guard !== info.revision;
+        const value =
+          content || checkHash
+            ? await this.native.call(
+                ctx,
+                "drive",
+                content ? "read" : "watch_digest",
+                { ...args, expected_revision: info.revision, download: false },
+              )
+            : info;
+        if (
+          (content || checkHash) &&
+          item.digest &&
+          info.sync_state === "local" &&
+          value.sha256 !== item.digest
+        )
+          return { status: "stale_revision" };
         if (
           value.sync_state !== info.sync_state ||
           value.revision !== info.revision

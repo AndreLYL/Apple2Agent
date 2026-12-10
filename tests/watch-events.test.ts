@@ -167,6 +167,19 @@ test(
       Buffer.from((await read()).value.base64, "base64").toString(),
       "b9",
     );
+    // iCloud attaches sync metadata after a file has already become readable.
+    const { execFileSync } = await import("node:child_process");
+    const countBeforeMetadata = h.messages.length;
+    execFileSync("/usr/bin/xattr", [
+      "-w",
+      "com.apple2agent.acceptance",
+      "updated",
+      path,
+    ]);
+    assert.equal((await read()).status, "ok");
+    await h.tick();
+    assert.equal((await read()).status, "ok");
+    assert.equal(h.messages.length, countBeforeMetadata);
     h.restart();
     for (const ms of [5001, 10001]) {
       h.advance(ms);
@@ -240,13 +253,11 @@ test("one MailHub inbox contract handles three accounts, sender filtering, re-en
       return {
         scope: validity.get(account) ?? "v1",
         complete: true,
-        entries: records
-          .get(account)!
-          .map((key) => ({
-            key,
-            version: key,
-            senders: [hash("ops@example.com")],
-          })),
+        entries: records.get(account)!.map((key) => ({
+          key,
+          version: key,
+          senders: [hash("ops@example.com")],
+        })),
       };
     },
   };
@@ -750,3 +761,109 @@ test(
     }
   },
 );
+
+test("content digests disambiguate ctime changes and legacy roots must match the same observed directory", async () => {
+  const { reconcile, watchSpec } = await import("../src/events/watches.js");
+  const spec = watchSpec.parse({
+    source: "drive",
+    root_id: "root",
+    label: "fixture",
+  });
+  const old = {
+    key: "doc",
+    version: "same-mtime-and-size",
+    digest: "original",
+    guard: "g1",
+    local: true,
+    ready: true,
+    announced: true,
+    changed: 1000,
+    sequence: 1,
+    reason: "added" as const,
+    ref: "file",
+    revision: "r1",
+  };
+  const watch = {
+    id: "w",
+    spec,
+    initialized: true,
+    paused: false,
+    scope: "old-root",
+    version: "w1",
+    resources: [old],
+    checked: 1000,
+    health: "active",
+  };
+  const fresh = {
+    scope: "new-format",
+    legacyScope: "old-root",
+    entries: [{ ...old, guard: "g2" }],
+    complete: true,
+  };
+  assert.equal(reconcile(watch, fresh, 2000).facts.length, 0);
+  const changed = reconcile(
+    watch,
+    { ...fresh, entries: [{ ...old, guard: "g2", digest: "different" }] },
+    2000,
+  );
+  assert.deepEqual(
+    changed.facts.map((e) => e.name),
+    ["file.updated"],
+  );
+  assert.equal(changed.items[0]?.sequence, 2);
+  assert.throws(() =>
+    reconcile(watch, { ...fresh, legacyScope: "other-directory" }, 2000),
+  );
+});
+
+test("Mac Mail watches handle absent RFC Message-ID and verify local receipt identity on reads", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(
+    new URL("../native/automation/bridge.js", import.meta.url),
+    "utf8",
+  );
+  const time = new Date("2026-01-02T01:00:00Z");
+  const msg = {
+    id: () => 17,
+    messageId: () => null,
+    sender: () => "sender@example.com",
+    dateReceived: () => time,
+    subject: () => "test",
+    readStatus: () => false,
+    flaggedStatus: () => false,
+  };
+  const messages = {
+    length: 1,
+    id: () => [17],
+    sender: () => [msg.sender()],
+    dateReceived: () => [time],
+    byId: () => msg,
+  };
+  const box = { messages, name: () => "Inbox" };
+  const account = { id: () => "acct", mailboxes: { byName: () => box } };
+  const mail = runInNewContext(source + "\nmail", {
+    ObjC: { import() {} },
+    Application: () => ({ accounts: { byId: () => account } }),
+  });
+  const input = {
+    account_id: "acct",
+    folder: "Inbox",
+    grants: { accounts: ["acct"] },
+  };
+  const snapshot = mail("inbox_members", input);
+  assert.equal(snapshot.complete, true);
+  assert.equal(snapshot.items[0].received, time.toISOString());
+  assert.equal(
+    mail("watch_head", {
+      ...input,
+      id: "17",
+      expected_received: time.toISOString(),
+    }).subject,
+    "test",
+  );
+  assert.throws(() =>
+    mail("watch_head", { ...input, id: "17", expected_received: "other" }),
+  );
+  assert.throws(() => mail("head", { ...input, id: "17" }));
+});

@@ -286,6 +286,14 @@ function mail(op, a) {
     var b = box(),
       m = b.messages.byId(Number(a.id));
     m.id();
+    if (op === "watch_head" || op === "watch_read") {
+      if (
+        !a.expected_received ||
+        m.dateReceived().toISOString() !== a.expected_received
+      )
+        fail("STALE_REFERENCE", "Watched Mail message identity changed.");
+      return m;
+    }
     if (
       !a.expected_message_id ||
       String(m.messageId()) !== a.expected_message_id
@@ -349,32 +357,35 @@ function mail(op, a) {
     return { accounts: out };
   }
   if (op === "folders") return folders(account());
-  if (op === "head") return summary(msg());
+  if (op === "head" || op === "watch_head") return summary(msg());
   if (op === "inbox_members") {
     var selectedBox = box(),
       msgs = selectedBox.messages;
-    // The owner selects the local inbox. Use stable Mail ids and RFC message ids, without touching contents or flags.
+    // The owner selects the local inbox. Mail can omit RFC Message-ID. Pair local IDs with receipt times within this mailbox.
     var count = Number(msgs.length);
-    if (count > 50000) return { items: [], complete: false };
+    if (count > 50000)
+      return { items: [], complete: false, reason: "local_limit" };
     if (!count) return { items: [], complete: true };
     var ids = msgs.id(),
-      messageIds = msgs.messageId(),
+      received = msgs.dateReceived(),
       senders = msgs.sender(),
       check = msgs.id(),
       items = [];
     if (
       ids.length !== count ||
-      messageIds.length !== count ||
+      received.length !== count ||
       senders.length !== count ||
       check.length !== count
     )
-      return { items: [], complete: false };
+      return { items: [], complete: false, reason: "collection_changed" };
     for (var k = 0; k < count; k++) {
-      if (ids[k] !== check[k] || !messageIds[k])
-        return { items: [], complete: false };
+      if (ids[k] !== check[k])
+        return { items: [], complete: false, reason: "order_changed" };
+      if (!received[k] || typeof received[k].toISOString !== "function")
+        return { items: [], complete: false, reason: "identity_incomplete" };
       items.push({
         id: String(ids[k]),
-        message_id: String(messageIds[k]),
+        received: received[k].toISOString(),
         sender: String(senders[k]),
       });
     }
@@ -435,7 +446,7 @@ function mail(op, a) {
       server_complete: false,
     };
   }
-  if (op === "read") {
+  if (op === "read" || op === "watch_read") {
     var m = msg(),
       was = m.readStatus(),
       out = summary(m);
