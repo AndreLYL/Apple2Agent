@@ -205,6 +205,12 @@ export class AdvancedCalendarService extends CalendarService {
       ),
     };
   }
+  async triggerWindow(ctx: AccessContext, id: string, from: Date, to: Date) {
+    const result = await this.collect(ctx, from, to, [id]);
+    if (!result.complete)
+      throw new AppError("INCOMPLETE_SCAN", "Calendar scan was incomplete.");
+    return result.events;
+  }
   override async events(
     ctx: AccessContext,
     raw: Args<"calendar_events">,

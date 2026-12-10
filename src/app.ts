@@ -1,3 +1,6 @@
+import { AppleEvents } from "./events/service.js";
+import { AppleEventSource } from "./events/apple-source.js";
+import { EventStore } from "./events/store.js";
 import { toolDescription } from "./core/tool-descriptions.js";
 import { VERSION } from "./core/version.js";
 import { join } from "node:path";
@@ -38,6 +41,7 @@ import { AdvancedIMAPAdapter } from "./adapters/imap-advanced.js";
 import { SMTPAdapter } from "./adapters/smtp.js";
 import type { Module, ToolRegistry } from "./modules/types.js";
 export interface Application {
+  eventsFor?(profile: Profile): AppleEvents | undefined;
   calendar: AdvancedCalendarService;
   mail: MailService;
   context(signal: AbortSignal): AccessContext;
@@ -98,8 +102,9 @@ export function createApplication(
   );
   const mail = new MailService(config, mailAdapter, refs, operations);
   const native = new ProcessNativeBridge();
+  const reminders = new RemindersModule(config, native, refs, state);
   const modules: Module[] = [
-    new RemindersModule(config, native, refs, state),
+    reminders,
     new NotesModule(config, native, refs, state, directory),
     new DriveModule(config, native, refs, state, directory),
     new ContactsModule(
@@ -151,7 +156,25 @@ export function createApplication(
     description: toolDescription("apple_action_discard"),
     run: async (ctx, a) => approvals.discard(ctx, a.action_id),
   };
-  return {
+  let events: AppleEvents | undefined;
+  const app: Application = {
+    eventsFor(profile) {
+      if (!config.events || profile !== (options.profile ?? "legacy"))
+        return undefined;
+      assertCurrent();
+      const owner = hash([
+        config.owner_id,
+        config.account_id,
+        options.actor_id ?? "local-owner",
+        config.events.policy_id,
+      ]);
+      events ??= new AppleEvents(
+        new EventStore(join(directory, "events.sqlite"), owner, config.ref_key),
+        new AppleEventSource(app, reminders),
+        config.events.callback_hosts,
+      );
+      return events;
+    },
     modules,
     tools,
     enabledModules,
@@ -232,8 +255,10 @@ export function createApplication(
       };
     },
     close() {
+      events?.close();
       operations.close();
       state.close();
     },
   };
+  return app;
 }

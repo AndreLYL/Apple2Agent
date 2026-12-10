@@ -58,6 +58,8 @@
 
 各模块的验证情况和限制见[兼容性矩阵](docs/compatibility.md)。
 
+主动事件支持订阅提醒事项完成和日程临近，通过签名 Webhook 接收变化。[配置与验收](docs/events.md)
+
 ## 快速开始
 
 ### 让 Agent 帮你安装

@@ -58,6 +58,8 @@ Giving an agent your inbox and calendar is useful right up until it emails the w
 
 See the [compatibility matrix](docs/compatibility.md) for per-module verification and limits.
 
+Subscribe to reminder completions and upcoming calendar events through signed webhooks. [Event setup and verification (Chinese)](docs/events.md)
+
 ## Quick start
 
 ### Let your agent install it

@@ -1,3 +1,4 @@
+import { registerEvents } from "../events/service.js";
 import { toolAnnotations } from "./tool-annotations.js";
 import { toolDescription } from "../core/tool-descriptions.js";
 import { VERSION } from "../core/version.js";
@@ -177,5 +178,7 @@ export function createServer(
         ),
     );
   }
+  const events = app?.eventsFor?.(profile);
+  if (events && events.catalog().events.length) registerEvents(server, events);
   return server;
 }
