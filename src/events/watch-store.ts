@@ -22,6 +22,8 @@ interface WatchRow {
   checked: number;
   health: string;
 }
+const scanLeaseMs = 90000;
+
 function decode(row: WatchRow): WatchRecord {
   return {
     ...row,
@@ -56,7 +58,7 @@ export class WatchStore {
       .prepare(
         "INSERT INTO watch_scans(watch,lease,until_ms) SELECT id,?,? FROM watches WHERE id=? AND owner=? AND version=? AND paused=0 ON CONFLICT(watch) DO UPDATE SET lease=excluded.lease,until_ms=excluded.until_ms WHERE watch_scans.until_ms<=?",
       )
-      .run(lease, now + 90000, w.id, this.owner, w.version, now);
+      .run(lease, now + scanLeaseMs, w.id, this.owner, w.version, now);
     return result.changes ? lease : undefined;
   }
   release(id: string, lease: string) {
@@ -258,16 +260,20 @@ export class WatchStore {
           "INSERT INTO watch_diagnostics(watch,complete_at) VALUES(?,?) ON CONFLICT(watch) DO UPDATE SET complete_at=excluded.complete_at",
         )
         .run(w.id, now);
+    let gap: string | undefined;
     if (baseline && w.initialized) {
-      const reason =
-        w.scope !== snap.scope
-          ? "source_identity_changed"
-          : w.health === "incomplete"
-            ? "incomplete_checkpoint"
-            : "retention_window_exceeded";
+      if (w.scope !== snap.scope) gap = "source_identity_changed";
+      else if (w.health === "incomplete") gap = "incomplete_checkpoint";
+      else gap = "retention_window_exceeded";
+    } else if (snap.complete && w.initialized) {
+      if (w.health === "restricted") gap = "source_unavailable";
+      else if (w.health === "incomplete") gap = "incomplete_checkpoint";
+      else if (now - w.checked > scanLeaseMs) gap = "observation_gap";
+    }
+    if (gap) {
       this.db
         .prepare("UPDATE watch_diagnostics SET gap_at=?,gap=? WHERE watch=?")
-        .run(now, reason, w.id);
+        .run(now, gap, w.id);
     }
     const subs = this.db
       .prepare(
@@ -342,9 +348,10 @@ export class WatchStore {
       .run(now - 7 * day);
   }
   degrade(w: WatchRecord, health = "restricted") {
+    // An unavailable source cannot repair an already incomplete checkpoint.
     this.db
       .prepare(
-        "UPDATE watches SET health=? WHERE id=? AND owner=? AND version=?",
+        "UPDATE watches SET health=? WHERE id=? AND owner=? AND version=? AND health<>'incomplete'",
       )
       .run(health, w.id, this.owner, w.version);
   }

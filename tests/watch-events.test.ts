@@ -243,6 +243,7 @@ test("one MailHub inbox contract handles three accounts, sender filtering, re-en
       ["a", "b", "c"].map((k) => [k, ["history"]]),
     );
   const offline = new Set<string>();
+  const incomplete = new Set<string>();
   const validity = new Map<string, string>();
   let observations = 0;
   const hub = {
@@ -252,7 +253,7 @@ test("one MailHub inbox contract handles three accounts, sender filtering, re-en
       if (offline.has(account)) throw Error("fixture offline");
       return {
         scope: validity.get(account) ?? "v1",
-        complete: true,
+        complete: !incomplete.has(account),
         entries: records.get(account)!.map((key) => ({
           key,
           version: key,
@@ -305,6 +306,10 @@ test("one MailHub inbox contract handles three accounts, sender filtering, re-en
   await h.tick();
   assert.equal(h.messages.filter((m) => m.dest === "/a").length, 2);
   assert.equal(h.messages.filter((m) => m.dest === "/b").length, 1);
+  const watchStatus = (id: string) =>
+    h.svc.watches!.list(signal).find((watch) => watch.watch_id === id)!;
+  assert.equal(watchStatus(ids[1]!).last_gap?.reason, "source_unavailable");
+  assert.equal(watchStatus(ids[0]!).last_gap, null);
   assert.equal(
     new Set(
       h.messages.filter((m) => m.dest === "/a").map((m) => m.body.eventId),
@@ -324,6 +329,22 @@ test("one MailHub inbox contract handles three accounts, sender filtering, re-en
   await h.tick();
   assert.equal(h.messages.length, n);
   assert.ok(!h.svc.catalog().events.some((e) => e.name === "mail.received"));
+  assert.equal(watchStatus(ids[0]!).last_gap?.reason, "source_identity_changed");
+  h.restart();
+  h.advance(120000);
+  await h.tick();
+  assert.equal(watchStatus(ids[1]!).last_gap?.reason, "observation_gap");
+  assert.equal(h.messages.length, n);
+  incomplete.add("b");
+  assert.equal((await h.tick()).scan_failures, 1);
+  offline.add("b");
+  assert.equal((await h.tick()).scan_failures, 1);
+  incomplete.clear();
+  offline.clear();
+  records.get("b")!.push("present-after-incomplete-checkpoint");
+  await h.tick();
+  assert.equal(watchStatus(ids[1]!).last_gap?.reason, "incomplete_checkpoint");
+  assert.equal(h.messages.length, n);
 });
 test("notes coalesce edits, revoke a moved or locked note, and suppress baseline notes", async (t) => {
   const dir = await folder(t),
