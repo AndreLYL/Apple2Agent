@@ -11,7 +11,7 @@
 ![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
 ![Node.js 24+](https://img.shields.io/badge/node-%3E%3D24-339933.svg)
 ![MCP server](https://img.shields.io/badge/MCP-server-6e56cf.svg)
-![Status: alpha](https://img.shields.io/badge/status-source%20alpha-orange.svg)
+[![Release 0.5.0](https://img.shields.io/badge/release-v0.5.0-blue.svg)](https://github.com/AndreLYL/Apple2Agent/releases/tag/v0.5.0)
 
 [English](README.md) · [快速开始](#快速开始) · [发送审批流程](#邮件发送如何审批) · [兼容性](docs/compatibility.md) · [隐私说明](docs/permissions-and-privacy.md)
 
@@ -231,8 +231,6 @@ sequenceDiagram
 可以通过你自己的 [OpenAI Secure MCP Tunnel](docs/mobile-tunnel.md) 让 ChatGPT 访问本机服务。Mac 需要保持在线，邮件的最终发送批准仍然在 Mac 上完成。
 
 ## 已知限制
-
-当前是源码 Alpha 版本，主要限制如下：
 
 - 仅支持 macOS。已在 Apple Silicon 上测试；最低 macOS 版本和 Intel 兼容性尚未确认。
 - 暂无预编译或经过公证的安装包，需要从源码安装。

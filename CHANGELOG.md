@@ -1,10 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 — 2026-12-11
 
-- Allow SMS short codes and local/alphanumeric senders in exact-chat read selections. Sending eligibility, grants and approval requirements are unchanged.
+- Subscribe to reminder completions, upcoming calendar events, file additions and edits, readable file versions, inbox arrivals, note additions and edits, and upcoming birthdays through signed webhooks.
+- Grant watches to individual agents. Each subscriber can read the referenced version, retry deliveries and unsubscribe independently. Watch diagnostics report observation gaps after outages.
+- Watch authorized inboxes through the existing MailHub account selection. Live acceptance covered QQ through both Mac Mail and IMAP. Gmail inbox delivery is pending field verification.
+- Query incoming unread SMS in the local read scope. Select individual chats, including short codes, or opt in to reading SMS from new conversations.
 
-- Add read-only `imessage_list_unread_sms` with explicit local unread state, authorized-chat scope, bounded pagination and no mark-as-read side effects. Existing tool schemas and profile defaults stay unchanged; readonly/all now expose 45/92 tools with all modules enabled.
+See [event setup](docs/events.md) and [compatibility and validation](docs/compatibility.md) for configuration and acceptance details.
 
 ## 0.5.0-alpha.1 — 2026-11-17
 

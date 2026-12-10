@@ -18,4 +18,4 @@ The current connector uses the official client's managed runtime commands. Clien
 
 A remote send request can be prepared, but final approval still requires the native window on the Mac. Mobile-only approval is not implemented. Messages is experimental. WeChat requires a separately configured bridge and is not included here.
 
-The source installer does not install a login daemon or change launchd settings. Automatic recovery and reboot behavior are not part of the public alpha installation contract.
+The source installer does not install a login daemon or change launchd settings. Automatic recovery and reboot behavior are not part of the source installation contract.
