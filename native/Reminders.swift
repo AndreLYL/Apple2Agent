@@ -402,12 +402,17 @@ func applyAlarms(_ r: EKReminder, _ new: [EKAlarm]) {
     for a in new { r.addAlarm(a) }
 }
 
-func fetch(_ predicate: NSPredicate) -> [EKReminder] {
+func fetch(_ predicate: NSPredicate, requireResult: Bool = false) -> [EKReminder] {
     let sem = DispatchSemaphore(value: 0)
     var out: [EKReminder] = []
     var answered = false
-    store.fetchReminders(matching: predicate) { r in out = r ?? []; answered = true; sem.signal() }
-    if !waitForCallback(sem, seconds: 55) || !answered { fail("Reminders did not answer within 55s") }
+    store.fetchReminders(matching: predicate) { r in
+        out = r ?? []
+        answered = r != nil || !requireResult
+        sem.signal()
+    }
+    if !waitForCallback(sem, seconds: 55) { fail("Reminders did not answer within 55s") }
+    if !answered { fail("Reminders did not return a complete response") }
     return out
 }
 
@@ -439,6 +444,22 @@ case "preflight":
     if let id=args["list_id"] as? String { _=findList(id:id,name:nil) }
     if let id=args["source_id"] as? String, !allowedSources.contains(id) { fail("source outside grant") }
     printJSON(["ready":true])
+
+case "reminder_completions":
+    ensureAccess()
+    guard let id = args["list_id"] as? String,
+          let since = args["since_ms"] as? Double, let until = args["until_ms"] as? Double,
+          since <= until, until - since <= 7 * 86400000 else { fail("invalid completion window") }
+    let list = findList(id: id, name: nil)
+    let predicate = store.predicateForCompletedReminders(
+        withCompletionDateStarting: Date(timeIntervalSince1970: since / 1000),
+        ending: Date(timeIntervalSince1970: until / 1000), calendars: [list])
+    let rows: [[String: Any]] = fetch(predicate, requireResult: true).compactMap { r in
+        guard r.calendar.calendarIdentifier == id, r.isCompleted, let done = r.completionDate else { return nil }
+        return ["id": bareId(r.calendarItemIdentifier), "list_id": id,
+                "source_id": r.calendar.source.sourceIdentifier, "completed_at": isoZ(done)]
+    }
+    printJSON(["reminders": rows])
 
 case "reminder_lists":
     ensureAccess()

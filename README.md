@@ -11,7 +11,7 @@ A local MCP server for macOS. Your agent only sees the resources you pick, and n
 ![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
 ![Node.js 24+](https://img.shields.io/badge/node-%3E%3D24-339933.svg)
 ![MCP server](https://img.shields.io/badge/MCP-server-6e56cf.svg)
-![Status: alpha](https://img.shields.io/badge/status-source%20alpha-orange.svg)
+[![Release 0.5.0](https://img.shields.io/badge/release-v0.5.0-blue.svg)](https://github.com/AndreLYL/Apple2Agent/releases/tag/v0.5.0)
 
 [中文](README.zh-CN.md) · [Quick start](#quick-start) · [How approval works](#how-sending-is-approved) · [Compatibility](docs/compatibility.md) · [Privacy](docs/permissions-and-privacy.md)
 
@@ -57,6 +57,8 @@ Giving an agent your inbox and calendar is useful right up until it emails the w
 | 💬 Messages  | Read selected chats and incoming unread SMS, approved iMessage sending                                     |
 
 See the [compatibility matrix](docs/compatibility.md) for per-module verification and limits.
+
+Agents can receive signed webhooks when a file is added, updated or ready to read, mail arrives in a selected inbox, a note is added or edited, or a contact’s birthday approaches. Reminder completions and upcoming calendar events are also available. Choose the folders, MailHub accounts and address books each agent can watch. [Event setup and verification (Chinese)](docs/events.md)
 
 ## Quick start
 
@@ -229,8 +231,6 @@ Details: [data flow and permissions](docs/permissions-and-privacy.md).
 You can expose your local server to ChatGPT through your own [OpenAI Secure MCP Tunnel](docs/mobile-tunnel.md). Your Mac has to be online, and final send approval still happens on the Mac.
 
 ## Known limitations
-
-This is a source alpha. In particular:
 
 - macOS only. Tested on Apple Silicon; the minimum macOS version and Intel support aren't established yet.
 - No prebuilt or notarized binary yet. You install from source.

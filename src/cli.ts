@@ -8,6 +8,7 @@ import { writeFile, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
+  callbackHosts,
   loadConfig,
   initializeConfig,
   defaultDirectory,
@@ -55,13 +56,16 @@ async function main() {
   const profile = z
     .enum(["legacy", "calendar", "all", "readonly"])
     .parse(
-      profileAt >= 0
-        ? process.argv[profileAt + 1]
-        : ["review", "configure", "module-status", "serve", "tool"].includes(
-              command,
-            )
-          ? "all"
-          : "legacy",
+      profileAt < 0 &&
+        ["events-run", "events-status", "events-watch"].includes(command)
+        ? "readonly"
+        : profileAt >= 0
+          ? process.argv[profileAt + 1]
+          : ["review", "configure", "module-status", "serve", "tool"].includes(
+                command,
+              )
+            ? "all"
+            : "legacy",
     );
   if (command === "--version") {
     console.log(VERSION);
@@ -69,7 +73,7 @@ async function main() {
   }
   if (command === "--help") {
     console.log(
-      "Apple2Agent\n  serve [--profile legacy|calendar|all|readonly]\n  setup\n  configure MODULE\n  module-status MODULE [--profile all]\n  review ACTION_ID\n  link-mail-provider\n  maintenance\n  connector-configure\n  connector-connect\n  connector-status\n  configure-mail ADDRESS\n  doctor\n  select-calendar\n  calendar-access [selected|all-writable]\n  sms-read-access [selected|all-sms]\n  tool NAME JSON [--profile PROFILE]\n\nSecrets are entered only in the native setup window.",
+      "Apple2Agent\n  serve [--profile legacy|calendar|all|readonly] [--watch-client CLIENT]\n  events-configure HOST [HOST ...] | --off\n  events-run [--profile readonly]\n  events-status\n  events-watch preview|add JSON | edit WATCH_ID JSON | grant|revoke WATCH_ID CLIENT | list | pause|resume|remove WATCH_ID\n  setup\n  configure MODULE\n  module-status MODULE [--profile all]\n  review ACTION_ID\n  link-mail-provider\n  maintenance\n  connector-configure\n  connector-connect\n  connector-status\n  configure-mail ADDRESS\n  doctor\n  select-calendar\n  calendar-access [selected|all-writable]\n  sms-read-access [selected|all-sms]\n  tool NAME JSON [--profile PROFILE]\n\nSecrets are entered only in the native setup window.",
     );
     return;
   }
@@ -78,6 +82,30 @@ async function main() {
     await runHelper(["setup", join(directory, "config.json")]);
   }
   const config = await loadConfig(directory);
+  if (command === "events-configure") {
+    if (!config) throw new AppError("NOT_CONFIGURED", "Run setup first.");
+    const args = process.argv.slice(3);
+    if (args.length === 1 && args[0] === "--off") delete config.events;
+    else {
+      const parsed = callbackHosts.safeParse(args);
+      if (!parsed.success)
+        throw new AppError(
+          "INVALID_INPUT",
+          "Supply exact HTTPS callback hostnames or --off.",
+        );
+      const hosts = [...new Set(parsed.data)].sort();
+      if (
+        JSON.stringify(hosts) === JSON.stringify(config.events?.callback_hosts)
+      ) {
+        console.log(JSON.stringify({ events_enabled: true }));
+        return;
+      }
+      config.events = { policy_id: randomUUID(), callback_hosts: hosts };
+    }
+    await saveConfig(directory, config);
+    console.log(JSON.stringify({ events_enabled: !!config.events }));
+    return;
+  }
   if (command === "calendar-access") {
     if (!config) throw new AppError("NOT_CONFIGURED", "Run setup first.");
     const choice = z.enum(["selected", "all-writable"]).parse(process.argv[3]);
@@ -204,10 +232,25 @@ async function main() {
     );
     return;
   }
+  const watchClientAt = process.argv.indexOf("--watch-client");
+  const watchClient =
+    watchClientAt >= 0
+      ? z
+          .string()
+          .regex(/^[a-zA-Z0-9_-]{1,64}$/)
+          .parse(process.argv[watchClientAt + 1])
+      : undefined;
+  if (watchClient && command !== "serve")
+    throw Error("Watch clients use the serve command.");
   const app = config?.apple_account
-    ? createApplication(config, directory, { profile })
+    ? createApplication(config, directory, { profile, watchClient })
     : undefined;
   if (command === "serve") {
+    if (watchClient && !app)
+      throw new AppError(
+        "NOT_CONFIGURED",
+        "Configure the local event policy before connecting.",
+      );
     const server = createServer(
       app,
       !app && profileAt < 0 ? "legacy" : profile,
@@ -227,6 +270,49 @@ async function main() {
     return;
   }
   try {
+    if (["events-run", "events-status", "events-watch"].includes(command)) {
+      const events = app?.eventsFor?.(profile);
+      if (!events)
+        throw new AppError(
+          "NOT_CONFIGURED",
+          "Configure event callback hosts first.",
+        );
+      if (command === "events-watch") {
+        const action = process.argv[3] ?? "list",
+          arg = process.argv[4];
+        if (!events.watches) throw Error("Watches unavailable.");
+        const result = await events.watches.manage(
+          action,
+          action === "add" || action === "preview"
+            ? JSON.parse(arg ?? "{}")
+            : action === "edit"
+              ? { watch_id: arg, spec: JSON.parse(process.argv[5] ?? "{}") }
+              : action === "grant" || action === "revoke"
+                ? { watch_id: arg, client: process.argv[5] }
+                : arg,
+          AbortSignal.timeout(90000),
+        );
+        console.log(JSON.stringify(result));
+        return;
+      }
+      if (command === "events-status") {
+        console.log(JSON.stringify(events.status()));
+        return;
+      }
+      const stop = new AbortController();
+      const abort = () => stop.abort();
+      process.once("SIGINT", abort);
+      process.once("SIGTERM", abort);
+      try {
+        await events.run(stop.signal, () => app!.context(stop.signal));
+      } catch (e) {
+        if (!stop.signal.aborted) throw e;
+      } finally {
+        process.off("SIGINT", abort);
+        process.off("SIGTERM", abort);
+      }
+      return;
+    }
     if (command === "maintenance") {
       if (!app) throw new AppError("NOT_CONFIGURED", "Run setup first.");
       console.log(

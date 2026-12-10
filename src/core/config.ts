@@ -1,9 +1,19 @@
 import { mkdir, readFile, writeFile, chmod, lstat } from "node:fs/promises";
+import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { randomUUID, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { AppError } from "./errors.js";
+export const callbackHosts = z
+  .array(
+    z
+      .hostname()
+      .transform((h) => h.toLowerCase())
+      .refine((h) => isIP(h) === 0 && !h.endsWith(".") && h.includes(".")),
+  )
+  .min(1)
+  .max(32);
 export const ConfigSchema = z
   .object({
     version: z.literal(1),
@@ -23,6 +33,10 @@ export const ConfigSchema = z
     calendar_write_scope: z.enum(["selected", "all_writable"]).optional(),
     writable_calendar_ids: z.array(z.string()),
     drafts_folder: z.string().optional(),
+    events: z
+      .object({ policy_id: z.uuid(), callback_hosts: callbackHosts })
+      .strict()
+      .optional(),
     hub: z
       .object({
         backup_retention_days: z.number().int().min(1).max(365).optional(),

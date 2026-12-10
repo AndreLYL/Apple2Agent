@@ -1,6 +1,6 @@
 # Compatibility and validation
 
-This is a source alpha. macOS, Node.js 24, Python 3 and Xcode Command Line Tools are required. Helpers use EventKit, Apple Events, Keychain and local file APIs. Windows/Linux are not supported runtimes. Node's SQLite API may emit an experimental warning.
+Apple2Agent v0.5.0 is distributed as source. macOS, Node.js 24, Python 3 and Xcode Command Line Tools are required. Helpers use EventKit, Apple Events, Keychain and local file APIs. Windows/Linux are not supported runtimes. Node's SQLite API may emit an experimental warning.
 
 The native code has local macOS/Apple Silicon evidence. Minimum macOS version, Intel compatibility and installation on a second machine remain to be established; do not infer support from compilation alone. There is no notarized installer.
 
@@ -11,9 +11,11 @@ The native code has local macOS/Apple Silicon evidence. Minimum macOS version, I
 | Reminders | EventKit lists/tasks, repeat and alarms                                                                      | Create/readback/device synchronization verified; actual notification delivery pending                                               |
 | Contacts  | CardDAV CRUD/groups/birthdays                                                                                | Automated protocol coverage and live resource discovery; full live mutation acceptance pending                                      |
 | Notes     | Apple Events read/write/move with revisions and private backups                                              | Automated coverage and live resource discovery; full live write acceptance pending                                                  |
-| Drive     | Scoped roots, text extraction, conditional writes, previews                                                  | Temporary-directory native tests and live root discovery; full format and real iCloud synchronization acceptance pending            |
+| Drive     | Scoped roots, text extraction, conditional writes, previews                                                  | Real iCloud file creation, updates, eviction, download and version-bound reads verified; format coverage varies by file type            |
 | Messages  | Scoped history, paginated incoming unread SMS via local is_read, and approved iMessage submission            | Experimental; synthetic tests only, no live authorization/send acceptance; SMS/MMS/RCS sending unsupported                          |
 | Mobile    | Optional private tunnel                                                                                      | Remote reads observed; native final send approval requires the Mac; each user's access and permissions must be verified             |
+
+Event acceptance on a Mac covered iCloud Drive file readiness, new QQ inbox messages through MailHub, Notes creation and edits, and a CardDAV birthday. Two local HTTPS subscribers received the same file event independently. Gmail inbox delivery and end-to-end actions in external agents remain unverified for this release.
 
 A QQ Sent-folder subject search did not immediately find a message that folder enumeration could read. Do not resend mail because a search result is missing. SMTP acceptance, a saved Sent copy and recipient delivery are different states.
 

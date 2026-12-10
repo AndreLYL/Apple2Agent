@@ -93,13 +93,18 @@ export class MailHub implements Module {
             };
             const base = await tool.run(baseCtx, args);
             const accounts = [...base.accounts];
+            let failures = Number(base.unavailable_sources ?? 0);
             for (const scope of this.scopes) {
               if (!ctx.grants?.mail_accounts?.includes(`imap:${scope.id}`))
                 continue;
               const out = await scope.module.tools[name]!.run(
                 this.scopeContext(ctx, scope),
                 args,
-              );
+              ).catch(() => {
+                ctx.signal.throwIfAborted();
+                failures++;
+                return { accounts: [] };
+              });
               accounts.push(
                 ...out.accounts.map((a: any) => ({
                   ...a,
@@ -109,7 +114,10 @@ export class MailHub implements Module {
                 })),
               );
             }
-            return { accounts };
+            return {
+              accounts,
+              ...(failures ? { unavailable_sources: failures } : {}),
+            };
           }
           const scope = args.account_id
             ? this.scopeForAccount(args.account_id)
@@ -122,6 +130,46 @@ export class MailHub implements Module {
         },
       };
     }
+  }
+  readWatched(
+    ctx: AccessContext,
+    account: string,
+    folder: string,
+    key: string,
+    content: boolean,
+  ) {
+    const scope = this.scopeForAccount(account);
+    return scope
+      ? scope.module.readWatched(
+          this.scopeContext(ctx, scope),
+          account,
+          folder,
+          key,
+          content,
+        )
+      : this.primary.readWatched(ctx, account, folder, key, content);
+  }
+  checkInbox(ctx: AccessContext, account: string, folder: string) {
+    const scope = this.scopeForAccount(account);
+    return scope
+      ? scope.module.checkFolder(this.scopeContext(ctx, scope), account, folder)
+      : this.primary.checkFolder(ctx, account, folder);
+  }
+  inboxMembership(
+    ctx: AccessContext,
+    account: string,
+    folder: string,
+    previous?: { scope: string; keys: Set<string> },
+  ) {
+    const scope = this.scopeForAccount(account);
+    return scope
+      ? scope.module.inboxMembership(
+          this.scopeContext(ctx, scope),
+          account,
+          folder,
+          previous,
+        )
+      : this.primary.inboxMembership(ctx, account, folder, previous);
   }
   private scopeForAccount(token: string) {
     for (const scope of this.scopes) {

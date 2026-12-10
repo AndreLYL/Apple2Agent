@@ -183,6 +183,29 @@ export class RemindersModule implements Module {
       row.source_id = this.refs.encode("reminder-source", { id: source });
     return row;
   }
+  checkEventList(ctx: AccessContext, list: string) {
+    authorize(ctx, this.config, "reminders:read");
+    const ref = this.refs.decode<{ id: string }>("reminder-list", list);
+    if (!this.grants(ctx).lists.includes(ref.id))
+      throw new AppError(
+        "PERMISSION_DENIED",
+        "Reminder list is outside grant.",
+      );
+  }
+  async completions(
+    ctx: AccessContext,
+    list: string,
+    since: number,
+    until: number,
+  ): Promise<{ id: string; completed_at: string }[]> {
+    const result = await this.run(
+      ctx,
+      "reminder_completions",
+      { list_id: list, since_ms: since, until_ms: until },
+      "reminders:read",
+    );
+    return result.reminders;
+  }
   async status(ctx: AccessContext) {
     try {
       const r = await this.run(ctx, "reminder_lists", {}, "reminders:read");
