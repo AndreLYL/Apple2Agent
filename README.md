@@ -58,7 +58,7 @@ Giving an agent your inbox and calendar is useful right up until it emails the w
 
 See the [compatibility matrix](docs/compatibility.md) for per-module verification and limits.
 
-Subscribe to reminder completions and upcoming calendar events through signed webhooks. [Event setup and verification (Chinese)](docs/events.md)
+Agents can receive signed webhooks when a file is added, updated or ready to read, mail arrives in a selected inbox, a note is added or edited, or a contact’s birthday approaches. Reminder completions and upcoming calendar events are also available. Choose the folders, MailHub accounts and address books each agent can watch. [Event setup and verification (Chinese)](docs/events.md)
 
 ## Quick start
 
