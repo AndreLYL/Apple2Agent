@@ -1,3 +1,7 @@
+import { isWatchName } from "./watches.js";
+import type { WatchAdapter } from "./watches.js";
+import { WatchedEvents } from "./watch-service.js";
+import type { WatchTopic, Topic, EventName } from "./contract.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -25,24 +29,42 @@ import {
 } from "./webhook.js";
 
 export class AppleEvents {
+  readonly watches?: WatchedEvents;
   constructor(
     private store: EventStore,
     private source: EventSource,
     private hosts: readonly string[],
     private post: Post = postWebhook,
     private clock: () => number = Date.now,
-  ) {}
+    adapter?: WatchAdapter,
+  ) {
+    if (adapter)
+      this.watches = new WatchedEvents(store.watches, adapter, clock);
+  }
+  private supports(name: EventName) {
+    return isWatchName(name)
+      ? !!this.watches?.supports(name)
+      : !this.store.consumer && this.source.supports(name);
+  }
+  private authorize(t: Topic, signal: AbortSignal) {
+    if ("watch_id" in t.arguments) {
+      if (!this.watches) throw Error("Watch unavailable.");
+      this.watches.authorize(t as WatchTopic, signal);
+      return;
+    }
+    return this.source.authorize(t, signal);
+  }
   catalog() {
-    return { events: definitions.filter((d) => this.source.supports(d.name)) };
+    return { events: definitions.filter((d) => this.supports(d.name)) };
   }
   async subscribe(input: unknown, signal: AbortSignal) {
     const p = startParams.parse(input),
       t = topic(p.name, p.arguments);
-    if (!this.source.supports(t.name))
+    if (!this.supports(t.name))
       throw new McpError(-32602, "Event outside this profile.");
     const url = approvedURL(p.delivery.url, this.hosts);
     signingKey(p.delivery.secret);
-    await this.source.authorize(t, signal);
+    await this.authorize(t, signal);
     const id = this.store.identity(t, url.href);
     const old = this.store.get(id);
     const now = this.clock();
@@ -53,8 +75,11 @@ export class AppleEvents {
     const verify = proof.until <= now;
     if (verify) await verifyCallback(this.post, url, id, secret, now, signal);
     signal.throwIfAborted();
-    if (!this.source.supports(t.name))
+    if (!this.supports(t.name))
       throw new McpError(-32602, "Event permission changed.");
+    if (isWatchName(t.name) && !previous)
+      await this.watches!.startBoundary(t as WatchTopic, signal);
+    if (isWatchName(t.name)) this.watches!.authorize(t as WatchTopic, signal);
     const activated = this.clock();
     const destination: Destination = {
       url: url.href,
@@ -92,31 +117,49 @@ export class AppleEvents {
     this.store.remove(this.store.identity(t, url.href));
     return {};
   }
-  private async process(s: Subscription, signal: AbortSignal) {
+  private async process(
+    s: Subscription,
+    signal: AbortSignal,
+    scanned: ReadonlySet<string>,
+  ) {
     const lease = randomUUID();
     if (!this.store.claim(s, lease, this.clock())) return;
     try {
       const t = topic(s.name, JSON.parse(s.args));
-      if (!this.source.supports(t.name)) return;
+      if (!this.supports(t.name)) return;
       const dest = this.store.destination(s),
         url = approvedURL(dest.url, this.hosts);
       const at = this.clock();
-      const candidates = await this.source.scan(
-        t,
-        s.started,
-        at,
-        AbortSignal.any([signal, AbortSignal.timeout(65000)]),
-      );
+      const watch = isWatchName(t.name) ? (t as WatchTopic) : undefined;
+      if (watch && !scanned.has(watch.arguments.watch_id)) return;
+      const candidates = watch
+        ? []
+        : await this.source.scan(
+            t,
+            s.started,
+            at,
+            AbortSignal.any([signal, AbortSignal.timeout(65000)]),
+          );
       const observedAt = this.clock();
-      const visible = this.store.record(s, lease, candidates, observedAt);
+      const visible = watch
+        ? undefined
+        : this.store.record(s, lease, candidates, observedAt);
       for (const d of this.store.pending(s.id, observedAt)) {
-        if (!visible.has(d.id)) continue;
+        if (visible && !visible.has(d.id)) continue;
+        if (watch) {
+          const data = JSON.parse(d.body).data;
+          const eligible = await this.watches!.eligible(watch, data, signal);
+          if (eligible === "obsolete") this.store.supersede(d.id, s.id);
+          if (eligible !== "yes") continue;
+          this.watches!.authorize(watch, signal);
+          if (!this.store.queued(d.id, s.id)) continue;
+        }
         const now = this.clock();
         // Resume a slow batch on a fresh Apple scan so old schedules do not keep draining.
         if (now - observedAt >= 15000) return;
         if (
           !this.store.active(s, lease, now) ||
-          !this.source.supports(t.name) ||
+          !this.supports(t.name) ||
           signal.aborted
         )
           return;
@@ -145,13 +188,15 @@ export class AppleEvents {
       this.store.release(s.id, lease);
     }
   }
-  async tick(signal: AbortSignal) {
+  async tick(signal: AbortSignal, only?: ReadonlySet<string>) {
     // Resource failures are isolated. Never dispatch old queued data after an unsuccessful scan.
-    let failed = 0;
+    const result = await this.watches?.observe(signal, only);
+    let failed = result?.failures ?? 0;
     for (const s of this.store.collect(this.clock())) {
       signal.throwIfAborted();
       try {
-        await this.process(s, signal);
+        if (only && !isWatchName(s.name)) continue;
+        await this.process(s, signal, result?.scanned ?? new Set());
       } catch {
         signal.throwIfAborted();
         failed++;
@@ -161,12 +206,49 @@ export class AppleEvents {
     return { scan_failures: failed };
   }
   async run(signal: AbortSignal, assertCurrent: () => void) {
+    const dirty = new Set<string>();
+    let nextFull = 0;
     while (!signal.aborted) {
       assertCurrent();
-      const result = await this.tick(signal);
-      if (result.scan_failures)
-        process.stderr.write(JSON.stringify(result) + "\n");
-      await sleep(15000, undefined, { signal });
+      let wake: () => void = () => {};
+      const notified = new Promise<void>((resolve) => {
+        wake = resolve;
+      });
+      const stop = this.watches?.listen(signal, (id) => {
+        dirty.add(id);
+        wake();
+      });
+      try {
+        const full = this.clock() >= nextFull;
+        for (const p of this.store.watches.settling())
+          if (p.due <= this.clock()) dirty.add(p.id);
+        const batch = full ? undefined : new Set(dirty);
+        dirty.clear();
+        if (full) nextFull = this.clock() + 15000;
+        const result = await this.tick(signal, batch);
+        if (result.scan_failures)
+          process.stderr.write(JSON.stringify(result) + "\n");
+        const nextDue = this.store.watches
+          .settling()
+          .reduce(
+            (at, p) => Math.min(at, Math.max(this.clock() + 100, p.due)),
+            nextFull,
+          );
+        const wait = new AbortController();
+        try {
+          await Promise.race([
+            notified,
+            sleep(Math.max(0, nextDue - this.clock()), undefined, {
+              signal: AbortSignal.any([signal, wait.signal]),
+            }),
+          ]);
+        } finally {
+          wait.abort();
+        }
+        if (dirty.size) await sleep(250, undefined, { signal });
+      } finally {
+        stop?.();
+      }
     }
   }
   status() {
@@ -178,6 +260,43 @@ export class AppleEvents {
 }
 
 export function registerEvents(server: McpServer, events: AppleEvents) {
+  if (events.watches) {
+    const wrap = (value: unknown) => ({
+      content: [{ type: "text" as const, text: JSON.stringify(value) }],
+    });
+    server.registerTool(
+      "events_list_watches",
+      {
+        description: "List watches available to this connection.",
+        inputSchema: z.object({}).strict(),
+        annotations: { readOnlyHint: true },
+      },
+      async (_, extra) => wrap({ watches: events.watches!.list(extra.signal) }),
+    );
+    server.registerTool(
+      "events_read_resource",
+      {
+        description: "Read a watched resource at an expected revision.",
+        inputSchema: z
+          .object({
+            resource_ref: z.uuid(),
+            expected_revision: z.uuid(),
+            representation: z.enum(["metadata", "content"]),
+          })
+          .strict(),
+        annotations: { readOnlyHint: true },
+      },
+      async (a, extra) =>
+        wrap(
+          await events.watches!.read(
+            a.resource_ref,
+            a.expected_revision,
+            a.representation === "content",
+            extra.signal,
+          ),
+        ),
+    );
+  }
   const capabilities: ServerCapabilities & { events: Record<string, never> } = {
     events: {},
   };

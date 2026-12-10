@@ -1,3 +1,4 @@
+import { AppleWatchSources } from "./events/watch-sources.js";
 import { AppleEvents } from "./events/service.js";
 import { AppleEventSource } from "./events/apple-source.js";
 import { EventStore } from "./events/store.js";
@@ -41,6 +42,7 @@ import { AdvancedIMAPAdapter } from "./adapters/imap-advanced.js";
 import { SMTPAdapter } from "./adapters/smtp.js";
 import type { Module, ToolRegistry } from "./modules/types.js";
 export interface Application {
+  readonly watchClient?: string;
   eventsFor?(profile: Profile): AppleEvents | undefined;
   calendar: AdvancedCalendarService;
   mail: MailService;
@@ -56,7 +58,7 @@ export interface Application {
 export function createApplication(
   config: Config,
   directory: string,
-  options: { profile?: Profile; actor_id?: string } = {},
+  options: { profile?: Profile; actor_id?: string; watchClient?: string } = {},
 ): Application {
   const signature = () => {
     try {
@@ -158,6 +160,7 @@ export function createApplication(
   };
   let events: AppleEvents | undefined;
   const app: Application = {
+    watchClient: options.watchClient,
     eventsFor(profile) {
       if (!config.events || profile !== (options.profile ?? "legacy"))
         return undefined;
@@ -169,9 +172,17 @@ export function createApplication(
         config.events.policy_id,
       ]);
       events ??= new AppleEvents(
-        new EventStore(join(directory, "events.sqlite"), owner, config.ref_key),
+        new EventStore(
+          join(directory, "events.sqlite"),
+          owner,
+          config.ref_key,
+          options.watchClient,
+        ),
         new AppleEventSource(app, reminders),
         config.events.callback_hosts,
+        undefined,
+        Date.now,
+        new AppleWatchSources(app, refs, native, approvals.mailHub!),
       );
       return events;
     },

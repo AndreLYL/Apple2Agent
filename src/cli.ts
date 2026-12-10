@@ -56,7 +56,8 @@ async function main() {
   const profile = z
     .enum(["legacy", "calendar", "all", "readonly"])
     .parse(
-      profileAt < 0 && (command === "events-run" || command === "events-status")
+      profileAt < 0 &&
+        ["events-run", "events-status", "events-watch"].includes(command)
         ? "readonly"
         : profileAt >= 0
           ? process.argv[profileAt + 1]
@@ -72,7 +73,7 @@ async function main() {
   }
   if (command === "--help") {
     console.log(
-      "Apple2Agent\n  serve [--profile legacy|calendar|all|readonly]\n  events-configure HOST [HOST ...] | --off\n  events-run [--profile readonly]\n  events-status\n  setup\n  configure MODULE\n  module-status MODULE [--profile all]\n  review ACTION_ID\n  link-mail-provider\n  maintenance\n  connector-configure\n  connector-connect\n  connector-status\n  configure-mail ADDRESS\n  doctor\n  select-calendar\n  calendar-access [selected|all-writable]\n  sms-read-access [selected|all-sms]\n  tool NAME JSON [--profile PROFILE]\n\nSecrets are entered only in the native setup window.",
+      "Apple2Agent\n  serve [--profile legacy|calendar|all|readonly] [--watch-client CLIENT]\n  events-configure HOST [HOST ...] | --off\n  events-run [--profile readonly]\n  events-status\n  events-watch preview|add JSON | edit WATCH_ID JSON | grant|revoke WATCH_ID CLIENT | list | pause|resume|remove WATCH_ID\n  setup\n  configure MODULE\n  module-status MODULE [--profile all]\n  review ACTION_ID\n  link-mail-provider\n  maintenance\n  connector-configure\n  connector-connect\n  connector-status\n  configure-mail ADDRESS\n  doctor\n  select-calendar\n  calendar-access [selected|all-writable]\n  sms-read-access [selected|all-sms]\n  tool NAME JSON [--profile PROFILE]\n\nSecrets are entered only in the native setup window.",
     );
     return;
   }
@@ -231,10 +232,25 @@ async function main() {
     );
     return;
   }
+  const watchClientAt = process.argv.indexOf("--watch-client");
+  const watchClient =
+    watchClientAt >= 0
+      ? z
+          .string()
+          .regex(/^[a-zA-Z0-9_-]{1,64}$/)
+          .parse(process.argv[watchClientAt + 1])
+      : undefined;
+  if (watchClient && command !== "serve")
+    throw Error("Watch clients use the serve command.");
   const app = config?.apple_account
-    ? createApplication(config, directory, { profile })
+    ? createApplication(config, directory, { profile, watchClient })
     : undefined;
   if (command === "serve") {
+    if (watchClient && !app)
+      throw new AppError(
+        "NOT_CONFIGURED",
+        "Configure the local event policy before connecting.",
+      );
     const server = createServer(
       app,
       !app && profileAt < 0 ? "legacy" : profile,
@@ -254,13 +270,31 @@ async function main() {
     return;
   }
   try {
-    if (command === "events-run" || command === "events-status") {
+    if (["events-run", "events-status", "events-watch"].includes(command)) {
       const events = app?.eventsFor?.(profile);
       if (!events)
         throw new AppError(
           "NOT_CONFIGURED",
           "Configure event callback hosts first.",
         );
+      if (command === "events-watch") {
+        const action = process.argv[3] ?? "list",
+          arg = process.argv[4];
+        if (!events.watches) throw Error("Watches unavailable.");
+        const result = await events.watches.manage(
+          action,
+          action === "add" || action === "preview"
+            ? JSON.parse(arg ?? "{}")
+            : action === "edit"
+              ? { watch_id: arg, spec: JSON.parse(process.argv[5] ?? "{}") }
+              : action === "grant" || action === "revoke"
+                ? { watch_id: arg, client: process.argv[5] }
+                : arg,
+          AbortSignal.timeout(90000),
+        );
+        console.log(JSON.stringify(result));
+        return;
+      }
       if (command === "events-status") {
         console.log(JSON.stringify(events.status()));
         return;

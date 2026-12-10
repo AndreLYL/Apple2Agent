@@ -1,6 +1,14 @@
 import { z } from "zod";
 import { McpError } from "@modelcontextprotocol/sdk/types.js";
 
+import {
+  watchTopics,
+  isWatchName,
+  watchArgs,
+  mailArgs,
+  fileArgs,
+  type WatchName,
+} from "./watches.js";
 const reference = z.string().min(1).max(16384);
 const reminderArgs = z.object({ list_id: reference }).strict();
 const calendarArgs = z
@@ -27,15 +35,30 @@ export const startParams = stopParams.extend({
   cursor: z.null().optional(),
   ttlMs: z.number().int().positive().safe().nullable().optional(),
 });
-export type Topic =
+export type LegacyTopic =
   | { name: "reminder.completed"; arguments: z.infer<typeof reminderArgs> }
   | { name: "calendar.upcoming"; arguments: z.infer<typeof calendarArgs> };
+export type WatchTopic = {
+  name: WatchName;
+  arguments: z.infer<typeof fileArgs> & z.infer<typeof mailArgs>;
+};
+export type Topic = LegacyTopic | WatchTopic;
 export type EventName = Topic["name"];
 export function topic(name: string, args: unknown): Topic {
   if (name === "reminder.completed")
     return { name, arguments: reminderArgs.parse(args) };
   if (name === "calendar.upcoming")
     return { name, arguments: calendarArgs.parse(args) };
+  if (isWatchName(name))
+    return {
+      name,
+      arguments: (name.startsWith("file.")
+        ? fileArgs
+        : name === "mail.inbox_added"
+          ? mailArgs
+          : watchArgs
+      ).parse(args),
+    };
   throw new McpError(-32602, "Unknown event name.");
 }
 function definition(
@@ -79,6 +102,35 @@ export const definitions = [
         observed_at: instant,
       })
       .strict(),
+  ),
+  ...Object.entries(watchTopics).map(([key, source]) =>
+    definition(
+      key as WatchName,
+      {
+        "file.ready": "A stable local file version is available to read.",
+        "file.added": "A file entered the watched directory.",
+        "file.updated": "A watched file version changed.",
+        "note.added": "A new note stabilized in the watched folder.",
+        "note.updated": "A watched note edit stabilized.",
+        "mail.inbox_added": "A message entered the selected inbox.",
+        "contact.birthday_upcoming":
+          "A watched birthday reached its configured local reminder time.",
+      }[key]!,
+      source === "drive" ? fileArgs : source === "mail" ? mailArgs : watchArgs,
+      z
+        .object({
+          schema_version: z.literal(1),
+          source_event_id: z.uuid(),
+          watch_id: z.uuid(),
+          resource_ref: z.uuid(),
+          revision: z.uuid(),
+          resource_sequence: z.number().int().positive(),
+          observed_at: instant,
+          reason: z.enum(["added", "updated", "entered_inbox", "birthday"]),
+          availability: z.enum(["local", "unavailable"]).optional(),
+        })
+        .strict(),
+    ),
   ),
 ];
 export const day = 86400000;

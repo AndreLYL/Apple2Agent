@@ -381,6 +381,145 @@ export class MailModule implements Module {
       grants: { accounts: ctx.grants?.mail_accounts ?? [] },
     });
   }
+  async readWatched(
+    ctx: AccessContext,
+    accountId: string,
+    folderId: string,
+    key: string,
+    content: boolean,
+  ) {
+    authorize(ctx, this.config, "mail:read");
+    const folder = this.folder(ctx, accountId, folderId),
+      r = this.reference(ctx, accountId, key);
+    if (folder !== r.folder)
+      throw new AppError("PERMISSION_DENIED", "Message outside watched inbox.");
+    if (content) return this.read(ctx, accountId, key);
+    if (r.backend === "icloud") {
+      const ref = r.ref as MailRef;
+      const rows = await this.imap.summaries(ctx, folder, ref.uidvalidity, [
+        ref.uid,
+      ]);
+      const row = rows.find(
+        (m) =>
+          m.ref.uid === ref.uid &&
+          m.ref.uidvalidity === ref.uidvalidity &&
+          m.ref.folder === folder,
+      );
+      if (!row) throw new AppError("NOT_FOUND", "Message left watched inbox.");
+      return this.view(r, row);
+    }
+    const nativeRef = r.ref as { id: string; message_id: string };
+    const row = await this.mac(ctx, "head", {
+      account_id: r.account,
+      folder,
+      id: nativeRef.id,
+      expected_message_id: nativeRef.message_id,
+    });
+    return this.view(r, row);
+  }
+  checkFolder(ctx: AccessContext, account: string, folder: string) {
+    authorize(ctx, this.config, "mail:read");
+    this.folder(ctx, account, folder);
+  }
+  // Background consumers need mailbox membership, not mutable flags or per-request page caches.
+  async inboxMembership(
+    ctx: AccessContext,
+    accountId: string,
+    folderId: string,
+    previous?: { scope: string; keys: Set<string> },
+  ) {
+    authorize(ctx, this.config, "mail:read");
+    const account = this.account(ctx, accountId);
+    const folder = this.folder(ctx, accountId, folderId);
+    if (account.backend === "icloud") {
+      if (folder.toUpperCase() !== "INBOX")
+        throw new AppError("INVALID_INPUT", "Select the account inbox.");
+      const { uids, uidvalidity } = await this.imap.search(ctx, folder, {
+        all: true,
+      });
+      if (!uidvalidity || uidvalidity === "0")
+        throw new AppError("INCOMPLETE_DATA", "Mailbox identity unavailable.");
+      const entries = uids.map((uid) => {
+        const key = this.refs.encode("hub-message", {
+          backend: account.backend,
+          account: account.id,
+          folder,
+          ref: { folder, uidvalidity, uid },
+        });
+        return { key, version: key, senders: [] as string[] };
+      });
+      if (previous?.scope === uidvalidity) {
+        const added = uids.flatMap((uid, i) =>
+          previous.keys.has(entries[i]!.key)
+            ? []
+            : [{ uid, entry: entries[i]! }],
+        );
+        for (let i = 0; i < added.length; i += 100) {
+          const batch = added.slice(i, i + 100);
+          const rows = await this.imap.summaries(
+            ctx,
+            folder,
+            uidvalidity,
+            batch.map((b) => b.uid),
+          );
+          const byUid = new Map(
+            rows
+              .filter(
+                (r) =>
+                  r.ref.folder === folder && r.ref.uidvalidity === uidvalidity,
+              )
+              .map((r) => [r.ref.uid, r]),
+          );
+          for (const { uid, entry } of batch) {
+            const row = byUid.get(uid);
+            if (!row)
+              throw new AppError(
+                "INCOMPLETE_DATA",
+                "Mailbox changed during observation.",
+              );
+            entry.senders = Array.isArray(row.from)
+              ? row.from.flatMap((v) =>
+                  typeof v?.address === "string"
+                    ? [hash(v.address.toLowerCase())]
+                    : [],
+                )
+              : [];
+          }
+        }
+      }
+      return {
+        scope: uidvalidity,
+        complete: true,
+        coverage: "active",
+        entries,
+      };
+    }
+    const out = await this.mac(ctx, "inbox_members", {
+      account_id: account.id,
+      folder,
+    });
+    return {
+      scope: folderId,
+      complete: out.complete === true,
+      coverage: "local_mail_snapshot",
+      entries: out.items.map(
+        (r: { id: string; message_id: string; sender: string }) => {
+          const key = this.refs.encode("hub-message", {
+            backend: account.backend,
+            account: account.id,
+            folder,
+            ref: { id: r.id, message_id: r.message_id },
+          });
+          const addr = String(r.sender).match(/<([^<>]+)>$/)?.[1] ?? r.sender;
+          return {
+            key,
+            version: key,
+            senders: [hash(addr.trim().toLowerCase())],
+          };
+        },
+      ),
+    };
+  }
   private async folders(ctx: AccessContext, account: string) {
     const a = this.account(ctx, account);
     const out =
@@ -578,10 +717,16 @@ export class MailModule implements Module {
     if (op === "execute") return this.execute(ctx, a.action_id);
     if (op === "accounts") {
       const permitted = ctx.grants?.mail_accounts ?? [];
+      let nativeFailed = false;
       const native = permitted.some((x) => x !== "icloud:primary")
-        ? await this.mac(ctx, "accounts", {})
+        ? await this.mac(ctx, "accounts", {}).catch(() => {
+            ctx.signal.throwIfAborted();
+            nativeFailed = true;
+            return { accounts: [] };
+          })
         : { accounts: [] };
       return {
+        ...(nativeFailed ? { unavailable_sources: 1 } : {}),
         accounts: [
           ...(permitted.includes("icloud:primary")
             ? [

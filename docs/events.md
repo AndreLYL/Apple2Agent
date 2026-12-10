@@ -34,10 +34,45 @@ node dist/cli.js events-status
 - 公开协议的 `cursor` 为 `null`。本地队列支持有效期内的失败重试。订阅失效期间的历史事件不会重放。
 - 目的地限于本地配置的确切主机，使用 HTTPS 默认端口，投递时校验并固定解析地址。事件不包含标题和备注；签名引用仍应按个人数据处理。回调 URL 和签名密钥加密保存在数据目录的 `events.sqlite`，状态命令仅显示汇总。
 
+## 关注项与独立消费者
+
+本机所有者先从已有授权中选择资源。目录用 `drive_list_roots` 的 `root_id`，邮箱用 `mail_list_accounts` 的 `mail_account_id` 和 `mail_list_folders` 的 `folder_id`，备忘录用 `notes_list_folders` 的文件夹标识，联系人用 `contacts_list_addressbooks` 的通讯录标识。通过对应的只读身份连接 MCP 即可取得这些标识。
+
+| 来源 | 本机关注项 JSON 的主要字段 | 可订阅事件 |
+| --- | --- | --- |
+| `drive` | `root_id`、可选相对子目录 `path`、`recursive`（默认 false）、`extensions`、`exclude`（相对目录） | `file.added`、`file.updated`、`file.ready`。订阅可用 `extensions` 缩小范围。 |
+| `mail` | `account_id`、`folder_id`，选择该账户的收件箱 | `mail.inbox_added`。订阅可用 `from` 匹配完整邮件地址。 |
+| `notes` | `folder_id`、可选 `note_id` | `note.added`、`note.updated`，等待连续两次采样及安静窗口。 |
+| `contacts` | `addressbook_id`、可选 `contact_id`、`time_zone`、`local_time`（HH:mm）、`lead_days` | `contact.birthday_upcoming`，在所选时区的提醒日内复核。 |
+
+以下命令使用已构建的 CLI。每条关注项都需要 `source` 和供用户辨识的 `label`。
+
+```sh
+spec='{"source":"drive","label":"待处理报告","root_id":"<授权根引用>","path":"待处理","extensions":["pdf"],"recursive":true,"exclude":["摘要"]}'
+node dist/cli.js events-watch preview "$spec"
+watch_id=$(node dist/cli.js events-watch add "$spec" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).watch_id')
+node dist/cli.js events-watch grant "$watch_id" dot
+node dist/cli.js events-watch grant "$watch_id" indexer
+```
+
+在**受信任的宿主配置**里为两个连接分别固定启动参数 `serve --watch-client dot` 和 `serve --watch-client indexer`。连接只具有所分配关注项的事件协议和资源读取工具。身份来自宿主绑定的 stdio 进程，回调地址只用于投递。该模式适用于由可信宿主管理启动参数的连接。现有完整权限连接继续使用原启动方式。
+
+消费者通过 `events_list_watches` 取得 `watch_id`，用 `events/list` 发现已分配来源的事件，然后按现有协议调用 `events/subscribe`。例如订阅 `file.ready` 时使用 `{"watch_id":"<watch_id>","extensions":["pdf"]}`。Webhook 的 `data` 含 `source_event_id`、`watch_id`、`resource_ref`、`revision`、`resource_sequence` 和原因。每个订阅有独立的 `eventId`。同一消费者按规则和源事件 ID 实现动作幂等。需要内容时调用 `events_read_resource`，传入资源引用、`expected_revision` 和 `representation`（`metadata` 或 `content`）。返回状态为 `ok`、`stale_revision`、`not_ready` 或 `unavailable`。
+
+`events-watch list` 显示观测状态、最近完整核对时间、订阅及投递计数。`edit WATCH_ID JSON` 会预扫新范围，历史项只建基线。`pause WATCH_ID` 暂停采集和投递，`resume WATCH_ID` 重建基线。`revoke WATCH_ID CLIENT` 撤销单个连接的订阅和读取资格，`remove WATCH_ID` 移除整个关注项。
+
+### 各来源的观测边界
+
+- 文件通过 macOS 目录变化唤醒和定期扫描核对。新增及更新记录可补投。就绪事件需要本机普通文件、大小不超过 4 MiB、两次采样及至少 2 秒稳定时间，投递前复核。占位文件等待本地化。权限变化、卷断开或根目录替换会暂停成功核对。轮询之间短暂出现又消失的对象可能无法观测。
+- Gmail、QQ 及其他已接入邮箱共用 Apple2Agent MailHub。IMAP 采用文件夹 UID 和 UIDVALIDITY，Mac Mail 按用户所选收件箱在本机已同步的成员核对。`mail.inbox_added` 表示首次观察到进入所选收件箱；已读状态和星标变化不会单独触发。首次采样和失效检查点恢复时仅建立基线。Mac Mail 的观测范围随本机同步变化。当前目录仅公布有来源证据的事件类型。
+- 备忘录列表受现有查询窗口限制。覆盖不完整时，仅对已观察到的笔记处理可确认的版本变化。读取前检查当前文件夹、版本和锁定状态。生日采用授权通讯录中的有明确版本的联系人，沿用现有闰日规则。
+- 事件 worker 继续使用现有本地数据库和签名投递方式。新来源的快照、源事件、投递记录在同一事务推进。人工暂停、来源身份变更及超过七天的恢复窗口都会重新建立基线。健康状态和覆盖范围可从关注项列表查看。
+
 ## 本地验证
 
 ```sh
-node --import tsx --test tests/events.test.ts
+node --import tsx --test tests/events.test.ts tests/watch-events.test.ts
+node --import tsx tests/watch-benchmark.ts
 ```
 
 测试使用隔离数据库、Apple 数据替身和本机 TLS 接收端，覆盖订阅、过滤、撤销、改期、重启重试、签名轮换与 CLI 工作进程。iPhone 同步及云端订阅者的实际运行另行验收。

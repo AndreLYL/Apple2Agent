@@ -201,6 +201,22 @@ function notes(op, a) {
       complete: count <= 500 && out.length <= (a.limit || 100),
     };
   }
+  if (op === "watch_read") {
+    var target = note();
+    function checkedHead() {
+      var h = head(target);
+      if (h.locked || h.folder_id !== a.folder_id)
+        fail("PERMISSION_DENIED", "Watched note is unavailable.");
+      if (h.modified !== a.version)
+        fail("STALE_REVISION", "Watched note changed.");
+      return h;
+    }
+    var metadata = checkedHead();
+    if (!a.content) return metadata;
+    var value = read(target, false);
+    checkedHead();
+    return value;
+  }
   if (op === "read") return read(note(), a.include_html === true);
   if (op === "create") {
     var f = folder(a.folder_id);
@@ -333,6 +349,37 @@ function mail(op, a) {
     return { accounts: out };
   }
   if (op === "folders") return folders(account());
+  if (op === "head") return summary(msg());
+  if (op === "inbox_members") {
+    var selectedBox = box(),
+      msgs = selectedBox.messages;
+    // The owner selects the local inbox. Use stable Mail ids and RFC message ids, without touching contents or flags.
+    var count = Number(msgs.length);
+    if (count > 50000) return { items: [], complete: false };
+    if (!count) return { items: [], complete: true };
+    var ids = msgs.id(),
+      messageIds = msgs.messageId(),
+      senders = msgs.sender(),
+      check = msgs.id(),
+      items = [];
+    if (
+      ids.length !== count ||
+      messageIds.length !== count ||
+      senders.length !== count ||
+      check.length !== count
+    )
+      return { items: [], complete: false };
+    for (var k = 0; k < count; k++) {
+      if (ids[k] !== check[k] || !messageIds[k])
+        return { items: [], complete: false };
+      items.push({
+        id: String(ids[k]),
+        message_id: String(messageIds[k]),
+        sender: String(senders[k]),
+      });
+    }
+    return { items: items, complete: true };
+  }
   if (op === "search") {
     var b = box(),
       nn = b.messages,

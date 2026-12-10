@@ -106,6 +106,20 @@ export class NotesModule implements Module {
       row.content_hash = hash([r.id, r.title, r.text, r.modified]);
     return row;
   }
+  async readWatched(
+    ctx: AccessContext,
+    folder: string,
+    id: string,
+    version: string,
+    content: boolean,
+  ) {
+    return this.run(
+      ctx,
+      "watch_read",
+      { folder_id: folder, id, version, content },
+      "notes:read",
+    );
+  }
   async status(ctx: AccessContext) {
     authorize(ctx, this.config, "notes:read");
     return {

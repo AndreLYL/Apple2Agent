@@ -5,6 +5,7 @@ import {
   randomBytes,
   randomUUID,
 } from "node:crypto";
+import { WatchStore } from "./watch-store.js";
 import { openDatabase } from "../core/sqlite.js";
 import { hash } from "../core/references.js";
 import type { EventName, Occurrence, Topic } from "./contract.js";
@@ -33,10 +34,12 @@ export interface Delivery {
 export class EventStore {
   private db;
   private key: Buffer;
+  readonly watches: WatchStore;
   constructor(
     path: string,
     private owner: string,
     material: string,
+    readonly consumer?: string,
   ) {
     this.key = Buffer.from(
       hkdfSync("sha256", material, owner, "apple2agent event callbacks v1", 32),
@@ -54,6 +57,12 @@ export class EventStore {
       CREATE TABLE IF NOT EXISTS callback_proofs(proof TEXT PRIMARY KEY,valid_until INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS worker_status(owner TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, scan_failures INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS deliveries_by_sub ON deliveries(sub,state,next_try);`);
+    this.watches = new WatchStore(
+      this.db,
+      this.owner,
+      (fn) => this.transaction(fn),
+      consumer,
+    );
   }
   private transaction<T>(work: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
@@ -93,14 +102,22 @@ export class EventStore {
     );
   }
   callbackProof(url: string, secret: string) {
-    const key = hash([this.owner, url, secret]);
+    const key = hash(
+      this.consumer
+        ? [this.owner, this.consumer, url, secret]
+        : [this.owner, url, secret],
+    );
     const row = this.db
       .prepare("SELECT valid_until FROM callback_proofs WHERE proof=?")
       .get(key);
     return { key, until: Number(row?.valid_until ?? 0) };
   }
   identity(t: Topic, url: string) {
-    return hash([this.owner, t, url]);
+    return hash(
+      this.consumer
+        ? [this.owner, this.consumer, t, url]
+        : [this.owner, t, url],
+    );
   }
   get(id: string) {
     return this.db
@@ -141,6 +158,18 @@ export class EventStore {
           this.seal(id, dest),
           randomUUID(),
         );
+      if (this.consumer) {
+        if (
+          !("watch_id" in t.arguments) ||
+          !this.watches.canAccess(t.arguments.watch_id)
+        )
+          throw Error("Watch grant changed.");
+        this.db
+          .prepare(
+            "INSERT OR REPLACE INTO watch_subscribers(sub,client) VALUES(?,?)",
+          )
+          .run(id, this.consumer);
+      }
     });
   }
   remove(id: string) {
@@ -252,6 +281,20 @@ export class EventStore {
         .prepare("UPDATE deliveries SET state=?,tries=?,next_try=? WHERE id=?")
         .run(state, tries, now + delay, d.id);
     });
+  }
+  queued(id: string, sub: string) {
+    return !!this.db
+      .prepare(
+        "SELECT 1 FROM deliveries WHERE id=? AND sub=? AND state='pending'",
+      )
+      .get(id, sub);
+  }
+  supersede(id: string, sub: string) {
+    this.db
+      .prepare(
+        "UPDATE deliveries SET state='superseded' WHERE id=? AND sub=? AND state='pending'",
+      )
+      .run(id, sub);
   }
   checked(now: number, failures: number) {
     this.db
