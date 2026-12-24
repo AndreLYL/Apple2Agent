@@ -13,7 +13,7 @@ A local MCP server for macOS. Your agent only sees the resources you pick, and n
 ![MCP server](https://img.shields.io/badge/MCP-server-6e56cf.svg)
 [![Release 0.5.0](https://img.shields.io/badge/release-v0.5.0-blue.svg)](https://github.com/AndreLYL/Apple2Agent/releases/tag/v0.5.0)
 
-[中文](README.zh-CN.md) · [Quick start](#quick-start) · [How approval works](#how-sending-is-approved) · [Compatibility](docs/compatibility.md) · [Privacy](docs/permissions-and-privacy.md)
+[中文](README.zh-CN.md) · [Quick start](#quick-start) · [How approval works](#how-sending-is-approved) · [Compatibility](docs/compatibility.md) · [Privacy](docs/permissions-and-privacy.md) · [WeChat group QR code](https://github.com/AndreLYL/wechat2dot/blob/main/docs/COMMUNITY.md)
 
 <img src="docs/assets/hero.png" alt="Illustration: an agent uses Apple2Agent to check today's calendar, summarize email and save a draft, create reminders, list upcoming birthdays, and find trip notes and files" width="100%">
 
@@ -247,6 +247,8 @@ You can expose your local server to ChatGPT through your own [OpenAI Secure MCP 
 - [Advanced usage (Chinese)](docs/advanced-usage.zh-CN.md)
 
 ## Contributing
+
+Join the [AI Native WeChat group](https://github.com/AndreLYL/wechat2dot/blob/main/docs/COMMUNITY.md) to discuss Apple2Agent setup, MCP integrations and automations on your Mac. The invitation page shows the current QR code and expiration date.
 
 Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development checks (`npm run typecheck`, `npm test`, `npm run check:privacy`) and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 

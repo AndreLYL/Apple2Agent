@@ -13,7 +13,7 @@
 ![MCP server](https://img.shields.io/badge/MCP-server-6e56cf.svg)
 [![Release 0.5.0](https://img.shields.io/badge/release-v0.5.0-blue.svg)](https://github.com/AndreLYL/Apple2Agent/releases/tag/v0.5.0)
 
-[English](README.md) · [快速开始](#快速开始) · [发送审批流程](#邮件发送如何审批) · [兼容性](docs/compatibility.md) · [隐私说明](docs/permissions-and-privacy.md)
+[English](README.md) · [快速开始](#快速开始) · [发送审批流程](#邮件发送如何审批) · [兼容性](docs/compatibility.md) · [隐私说明](docs/permissions-and-privacy.md) · [微信交流群二维码](https://github.com/AndreLYL/wechat2dot/blob/main/docs/COMMUNITY.md)
 
 <img src="docs/assets/hero.zh-CN.png" alt="示意图：Agent 通过 Apple2Agent 查看今日日程、总结邮件并保存草稿、创建提醒、查询近期生日、查找旅行笔记和文件" width="100%">
 
@@ -246,6 +246,8 @@ sequenceDiagram
 - [进阶使用](docs/advanced-usage.zh-CN.md)
 
 ## 参与贡献
+
+想聊聊 Apple2Agent 配置、MCP 集成或 Mac 自动化？[查看 AI Native 微信交流群二维码和有效期](https://github.com/AndreLYL/wechat2dot/blob/main/docs/COMMUNITY.md)。
 
 欢迎提 Issue 和 PR。开发检查（`npm run typecheck`、`npm test`、`npm run check:privacy`）见 [CONTRIBUTING.md](CONTRIBUTING.md)，安全问题请按 [SECURITY.md](SECURITY.md) 报告。
 
