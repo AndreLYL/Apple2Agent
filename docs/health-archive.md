@@ -1,6 +1,6 @@
 # Health Archive · 健康归档
 
-Apple2Agent can index an existing `health-archive/daily-2` archive and earlier `daily-1` documents on a Mac. Run `apple2agent health --help` after building. This feature is off by default and independent of Mail, Calendar, the regular profiles and the remote connector. It works with the local CLI alone. Adding `--allow-mcp` explicitly permits a separate stdio client to receive the selected summaries and coverage. Check where that client sends data. Keep the private index on the Mac.
+Apple2Agent can index an existing `health-archive/daily-2` archive and earlier `daily-1` documents on a Mac. Run `apple2agent health --help` after building. This feature is off by default and independent of Mail, Calendar, the regular profiles and the standard remote connector. It works with the local CLI alone. Adding `--allow-mcp` explicitly permits a separate stdio client to receive the selected summaries and coverage. For [ChatGPT access](mobile-tunnel.md#health-archive-for-chatgpt), explicitly pair a dedicated private tunnel. ChatGPT receives requested health summaries in the cloud. Keep the private index on the Mac.
 
 ## 第一次使用
 
@@ -44,9 +44,23 @@ apple2agent health sync
 }
 ```
 
-`health serve` 会在连接时启动独立扫描进程，并在服务运行期间每 15 分钟复查。首批结果按 1、7、35 个新校验日逐步可用。没有单独安装系统守护程序。没有为健康开放网页、远程 Tunnel 或事件订阅。普通 `all`、`readonly`、`calendar`、`legacy` 连接均不含健康工具。
+`health serve` 会在连接时启动独立扫描进程，并在服务运行期间每 15 分钟复查。首批结果按 1、7、35 个新校验日逐步可用。该命令不安装系统守护程序，也不会自动开通远程访问、网页或事件订阅。普通 `all`、`readonly`、`calendar`、`legacy` 连接均不含健康工具。
 
 可以让 AI 先查覆盖率，再回答“上周比我过去四周走得多吗？”或“最近几晚睡了多久，有几晚记录不够？”。模型只接收派生结果和覆盖信息，不能传入文件路径、任意 SQL、原始标识或更改授权。
+
+## 单独向 ChatGPT 提供健康汇总
+
+**远程查询会把日期、所选健康指标的汇总和覆盖信息发给云端 ChatGPT。** 即使只返回汇总，客户端仍可以按不同日期多次查询。请将访问范围限制为自己的账户。只想本机使用时，保留 CLI 即可。
+
+1. 在本机预览计划分享的指标，按需开启 `--allow-mcp`，然后完成同步。例如只分享步数和睡眠时，使用 `apple2agent health enable --metrics steps,sleep --allow-mcp` 和 `apple2agent health sync`。使用自选目录时请带上原有 `--root`。
+2. 按 [OpenAI 官方指南](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) 和[健康专用连接说明](mobile-tunnel.md#health-archive-for-chatgpt)，为健康单独准备私有 Tunnel 和运行密钥。Tunnel 配置和密钥存放在独立的本机私有目录，避开云盘与代码仓库。将专用别名（例如 `apple2agent-health`）指向 `apple2agent health serve`。启动命令使用可执行文件绝对路径。健康授权、同步和服务使用同一个 Mac 用户和同一 Apple2Agent 数据目录。
+3. 在目标 ChatGPT 账户中显式配对健康连接。先请求 `health_status` 核对指定区间的扫描状态与覆盖，再选一个已有数据、已经结束的日期，用 `health_daily` 查询一个授权指标。将日期、单位和数值与 Mac 本机结果核对。仅看到连接在线或工具列表时，仍需这次实际查询。Mac 必须在线且处于唤醒状态。
+
+例如，已授权步数时，可以在 ChatGPT 中这样验证。
+
+> 请只通过健康归档连接调用 `health_status`，找到最近一个有步数且已经结束的日期。再对这一天调用 `health_daily`，只请求 `steps`。告诉我日期、步数、单位与校验状态。无法调用时请说明。
+
+若只关闭远程访问，请断开 ChatGPT 中的健康连接，停止健康专用 Tunnel 进程并撤销对应运行密钥。若还需撤销本机授权，使用原授权目录运行 `apple2agent health disable`。客户端已经收到的结果可能仍有副本。
 
 ## 五个工具
 
@@ -60,16 +74,27 @@ apple2agent health sync
 
 日期采用 YYYY-MM-DD，区间两端均包含。默认“今天”使用 Mac 当前时区。归档日和合计时区保留手机写入的口径。趋势窗口均至少一半日期有值、时区一致才计算差异。分母为零时不返回相对变化率。缺项保持空值，HealthKit 明确返回的零值保留。
 
-睡眠会读取相邻日期的片段，合并睡着时间的并集，清醒和卧床单列。相隔不超过 90 分钟的片段归入同一次睡眠，间隔本身不计入睡着时长。最长且至少 120 分钟的一次作为主睡眠，其余睡眠单列。不同睡眠阶段冲突会隐藏阶段小计。多来源重叠、清醒和睡着矛盾、无法判断主睡眠时会给出原因。相邻日缺失、夜班和分段睡眠可能影响结果，应查看 flags。这是描述性分组规则，不适合诊断。训练以 durationSeconds 为准，重叠训练暂不合计。没有训练记录时不能推断没有运动。
+睡眠会读取相邻日期的片段，合并睡着时间的并集，清醒和卧床单列。相隔不超过 90 分钟的片段归入同一次睡眠，间隔本身不计入睡着时长。最长且至少 120 分钟的一次作为主睡眠，其余睡眠单列。不同睡眠阶段冲突会隐藏阶段小计。同来源清醒区间从未分期的睡眠中扣除。清醒与明确分期冲突时保留异常。相邻日缺失、夜班和分段睡眠可能影响结果，应查看 flags。这是描述性分组规则，不适合诊断。训练以 durationSeconds 为准，重叠训练暂不合计。没有训练记录时不能推断没有运动。
+
+每个来源先独立计算睡眠，绝不把多个设备的分钟数相加。只有一个来源能给出主睡眠时使用该来源。多个来源必须使用相同时区，主睡眠窗口交集至少覆盖较长窗口的 80%，实际睡着时间的交集也要覆盖较短睡着时间的 80%。分期覆盖至少 80% 的睡着时间，且分期和清醒合计覆盖至少 80% 的主窗口时，可优先使用该分期记录。同等级候选还需要在睡着区间上完全一致，否则返回空值。返回的 `source_count`、`source_selection` 和 `flags` 不含来源标识。遇到 `possible_earlier_sleep` 应说明可能少算，遇到 `source_timing_disagreement` 应说明不同来源计时有分歧。
 
 ## 如何判断历史是否齐全
 
-首次核对时，先看 `index.state` 和 `scan_finished`，再分别看全库的 `index.days`、所查询区间的 `verified_days` 和各指标的 `valid_days`。三者统计口径不同。
+先看 `index.state` 和 `scan_finished`，再看全库的 `index.days`。回答活动趋势时，同时说明有效天数和其中仅依据摘要的天数。
+
+| 统计 | 含义 |
+| --- | --- |
+| `verified_days` | 区间内通过文件配对校验或旧版内嵌校验的天数 |
+| `summary_only_days` | 区间内只有合格摘要、尚无可校验明细的天数 |
+| `metrics.*.valid_days` | 指定指标实际有值的天数，含可用的单独活动摘要 |
+| `metrics.*.summary_only_days` | 该指标有效天数里仅靠摘要的天数。睡眠和训练始终为 0 |
+
+新版 `daily-2` 的明细尚未到达或仅有占位时，`summary_only` 只接受符合归档结构、单位、时区和 HealthKit 合并统计方法的步数、活动能量与步行跑步距离。每个趋势窗口都返回实际采用的 `summary_only_days`。例如 7 天中有 4 天完整配对，2 天仅有合格的步数摘要，1 天文件冲突，就按 6 天计算步数均值，注明其中 2 天未核验明细。睡眠和训练只能用有明细的日期。
 
 - `checking` 正在检查文件变化或检查中断，此时不展示旧结果。`importing` 仅可用本轮已确认的部分数据。长时间没有进展可重新执行 `sync`。`failed` 和 `unavailable` 不提供旧健康值。
 - `scanned` 表示扫描结束。请另看各日期状态。`verified` 表示当前索引中该日通过对应格式的校验。结果的 `integrity` 区分 `paired_sha256`（双文件）和 `embedded_counts`（旧版内嵌明细）天数。`pending` 表示缺文件或迁移中，`not_downloaded` 仍是占位，`changed` 表示读取时发生变化，`invalid` 表示格式、容量或完整性校验失败，`unavailable` 表示本机暂时无法读取，`conflict` 表示授权记录跨日重复。异常日不参与当前计算。让云盘完成同步后再次扫描，持续异常时检查 App 导出情况。
-- 同一天只有摘要发生变化也会重新导入。合法的零条摘要配空明细会清除旧投影。单边缺失只隔离该日，等待新的配对。
-- Build 7 没有全库完成证明。`history_complete` 始终为 null。归档看不到的日期可能没有样本、未同步、权限不足或尚未完成导出。文件校验只能检查一致性，不能证明来源真实性或 HealthKit 已读完。
+- 同一天只有摘要发生变化也会重新导入。合法的零条摘要配空明细会清除旧投影。明细到达后重新走完整校验。发现本地明细和摘要不符时整天隔离，同一摘要下移走损坏的明细也不能恢复活动合计。跨日重复证据保留到对应文件通过重新校验。
+- App 的“累计写入”和“系统已确认”分别表示本机回读与设备端上传状态。Mac 需要另行检查文件配对。`history_complete` 始终为 null。归档看不到的日期可能没有样本、未同步、权限不足或尚未完成导出。文件校验只能检查一致性，不能证明来源真实性或 HealthKit 已读完。
 - 建议选取普通日、多设备活动日、跨午夜睡眠日，对照 iPhone 健康中的同一天和相同时区核查步数、活动能量、距离、睡眠区间和训练时长。不要把 222 种已知文件标识视为 222 个可查询指标。
 
 ## 文件与隐私边界

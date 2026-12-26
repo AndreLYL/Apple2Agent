@@ -26,13 +26,13 @@ const schemas = {
 type Tool = keyof typeof schemas;
 const descriptions: Record<Tool, string> = {
   health_status:
-    "Check local scan and metric coverage. Inclusive from/to, up to 366 days; defaults to last 35 days including today. Missing never means zero or denied.",
+    "Check local scan and metric coverage. Inclusive from/to, up to 366 days; defaults to last 35 days including today. Report verified_days and summary_only_days separately. Missing never means zero or denied.",
   health_daily:
-    "Read selected, locally authorized summaries for one archive day. Omit metrics for all authorized metrics. Today's data is partial.",
+    "Read selected, locally authorized summaries for one archive day. Omit metrics for all authorized metrics. summary_only allows activity totals without verified detail. Today's data is partial.",
   health_trends:
-    "Compare HealthKit merged daily totals for non-overlapping completed periods ending on end (default yesterday). Defaults to 7 vs previous 28 days. Check coverage and time zones.",
+    "Compare HealthKit merged daily totals for non-overlapping completed periods ending on end (default yesterday). Defaults to 7 vs previous 28 days. Report coverage, summary_only_days and time zones.",
   health_sleep:
-    "Main sleep and other observed sleep in minutes, grouped by wake date. Inspect coverage flags. Inclusive from/to up to 93 days; defaults to 7 days including today.",
+    "Main sleep and other observed sleep in minutes, grouped by wake date. Inspect source selection and coverage flags. Requires verified detail. Inclusive from/to up to 93 days; defaults to 7 days including today.",
   health_workouts:
     "Recorded training by start day and activity, with duration in seconds. Missing is unknown. Inclusive from/to up to 93 days; defaults to 7 days including today.",
 };

@@ -56,7 +56,7 @@
 | 📁 文件     | 限定目录、文本提取、条件写入、移到废纸篓                                           |
 | 💬 信息     | 读取选定会话及未读入站 SMS，经批准发送 iMessage                                    |
 
-**[健康归档](docs/health-archive.md)** 可单独启用五个只读工具，查询覆盖情况、每日指标、趋势、睡眠和训练。运行 `apple2agent health --help` 开始。健康模块默认关闭，独立于下方各类 Profile 和手机远程连接。
+**[健康归档](docs/health-archive.md)** 可单独启用五个只读工具，查询覆盖情况、每日指标、趋势、睡眠和训练。运行 `apple2agent health --help` 开始。健康模块默认关闭。普通 Profile（包括 `all`）均无健康权限。向 ChatGPT 提供健康汇总需要[单独配对](docs/mobile-tunnel.md#health-archive-for-chatgpt)。
 
 各模块的验证情况和限制见[兼容性矩阵](docs/compatibility.md)。
 
@@ -195,7 +195,7 @@ Profile 决定 Agent 能看到哪些工具；你勾选的资源范围在此基�
 | ---------- | ------------------------ | ---------------------------------- |
 | `readonly` | 45                       | 首次使用和日常查询，不允许任何写入 |
 | `calendar` | 9                        | 日程助理，可写入你授权的日历       |
-| `all`      | 92                       | 已启用模块的全部能力               |
+| `all`      | 92                       | 普通服务已授权能力，不含健康模块   |
 
 启用的模块越少，工具越少；工具列表越短，模型也越容易选对工具。
 
@@ -231,6 +231,8 @@ sequenceDiagram
 ## 远程访问（可选）
 
 可以通过你自己的 [OpenAI Secure MCP Tunnel](docs/mobile-tunnel.md) 让 ChatGPT 访问本机服务。Mac 需要保持在线，邮件的最终发送批准仍然在 Mac 上完成。
+
+健康汇总需要在 Mac 上选择指标、用 `--allow-mcp` 授权，再将[专用私有 Tunnel](docs/mobile-tunnel.md#health-archive-for-chatgpt) 配对至 `apple2agent health serve`。查询结果中的汇总和覆盖信息会传给云端 ChatGPT。请在目标账户实际查询并核对结果。
 
 ## 已知限制
 

@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { archiveKeys } from "./pair-catalog.js";
 import type { Metric, Pair, State } from "./types.js";
 
-type Failure = Exclude<State, "verified" | "conflict">;
+type Failure = Exclude<State, "verified" | "summary_only" | "conflict">;
 export class PairError extends Error {
   constructor(readonly state: Failure) {
     super(state);
@@ -17,10 +17,10 @@ function check(ok: unknown, state: Failure = "invalid"): asserts ok {
   if (!ok) throw new PairError(state);
 }
 // Do not forward filesystem paths or native JSON errors (which can quote a row).
-function fail(e: unknown): never {
-  if (e instanceof PairError) throw e;
+function problem(e: unknown): PairError {
+  if (e instanceof PairError) return e;
   const code = (e as NodeJS.ErrnoException)?.code;
-  if (code === "ENOENT") throw new PairError("pending");
+  if (code === "ENOENT") return new PairError("pending");
   if (
     code === "ELOOP" ||
     code === "ENOTDIR" ||
@@ -28,8 +28,8 @@ function fail(e: unknown): never {
     e instanceof RangeError ||
     e instanceof TypeError
   )
-    throw new PairError("invalid");
-  throw new PairError("unavailable");
+    return new PairError("invalid");
+  return new PairError("unavailable");
 }
 
 function revision(st: BigIntStats) {
@@ -49,14 +49,12 @@ async function fileRevision(file: string) {
     }
   };
   const current = await stat(file);
-  if (current === undefined) {
-    const stub = join(dirname(file), "." + basename(file) + ".icloud");
-    check((await stat(stub)) === undefined, "not_downloaded");
-  }
-  return current;
+  if (current) return { current, stub: undefined };
+  const stub = join(dirname(file), "." + basename(file) + ".icloud");
+  return { current, stub: await stat(stub) };
 }
 
-async function inspect(root: string, day: string) {
+async function metadata(root: string, day: string) {
   check(
     /^\d{4}-\d{2}-\d{2}$/.test(day) &&
       new Date(day).toISOString().startsWith(day),
@@ -69,29 +67,21 @@ async function inspect(root: string, day: string) {
     join(month, day + ".json"),
     join(month, day + ".samples.jsonl"),
   ] as const;
-  const [head, detail] = await Promise.all(files.map(fileRevision));
-  check(head, "pending");
-  return {
-    files,
-    head,
-    detail,
-    fingerprint: head + "|" + (detail ?? "absent"),
-  };
-}
-
-// Both files count. Filling in a missing dailyTotal can change the header alone.
-export async function fingerprint(root: string, day: string): Promise<string> {
-  try {
-    return (await inspect(resolve(root), day)).fingerprint;
-  } catch (e) {
-    fail(e);
-  }
+  const [head, detail] = await Promise.all([
+    fileRevision(files[0]),
+    fileRevision(files[1]),
+  ]);
+  check(!head.stub, "not_downloaded");
+  check(head.current, "pending");
+  return { files, head: head.current, body: detail.current, stub: detail.stub };
 }
 
 const stat = promisify(execFile);
-async function ensureLocal(files: readonly string[]) {
-  if (process.platform !== "darwin") return;
-  // Node Stats omits st_flags. Inspect SF_DATALESS before opening either file.
+async function offlineFiles(files: string[]) {
+  const offline = new Set<string>();
+  if (process.platform !== "darwin" || !files.length) return offline;
+  // Node Stats omits st_flags. Ask once per metadata batch, without opening
+  // any data or assuming that a change in SF_DATALESS changes mtime.
   const { stdout } = await stat("/usr/bin/stat", ["-f", "%f", ...files], {
     timeout: 5000,
   });
@@ -100,7 +90,77 @@ async function ensureLocal(files: readonly string[]) {
     flags.length === files.length && flags.every((v) => /^\d+$/.test(v)),
     "unavailable",
   );
-  check(!flags.some((v) => (Number(v) & 0x40000000) !== 0), "not_downloaded");
+  flags.forEach((v, i) => {
+    if ((Number(v) & 0x40000000) !== 0) offline.add(files[i]!);
+  });
+  return offline;
+}
+
+type Meta = Awaited<ReturnType<typeof metadata>>;
+function local(meta: Meta, offline: Set<string>) {
+  const { files, head, body, stub } = meta;
+  if (offline.has(files[0])) return new PairError("not_downloaded");
+  const evicted = !!stub || offline.has(files[1]);
+  const side = evicted ? "offline:" + (stub ?? body) : (body ?? "absent");
+  return {
+    files,
+    head,
+    detail: evicted ? undefined : body,
+    evicted,
+    fingerprint: head + "|" + side,
+  };
+}
+
+async function inspect(root: string, day: string) {
+  const meta = await metadata(root, day);
+  const result = local(
+    meta,
+    await offlineFiles(meta.body ? [...meta.files] : [meta.files[0]]),
+  );
+  if (result instanceof PairError) throw result;
+  return result;
+}
+
+// Both files count. Filling in a missing dailyTotal can change the header alone.
+export async function fingerprint(root: string, day: string): Promise<string> {
+  try {
+    return (await inspect(resolve(root), day)).fingerprint;
+  } catch (e) {
+    throw problem(e);
+  }
+}
+
+export async function fingerprints(root: string, days: string[]) {
+  const items = await Promise.all(
+    days.map((day) => metadata(resolve(root), day).catch(problem)),
+  );
+  const files = items.flatMap((item) =>
+    item instanceof PairError
+      ? []
+      : item.body
+        ? [...item.files]
+        : [item.files[0]],
+  );
+  try {
+    const offline = await offlineFiles(files);
+    return items.map((item, i) => {
+      const result = item instanceof PairError ? item : local(item, offline);
+      return result instanceof PairError
+        ? { day: days[i]!, state: result.state }
+        : { day: days[i]!, revision: result.fingerprint };
+    });
+  } catch {
+    // One disappearing file must not turn an entire batch into a gap.
+    return Promise.all(
+      days.map(async (day) => {
+        try {
+          return { day, revision: await fingerprint(root, day) };
+        } catch (e) {
+          return { day, state: problem(e).state };
+        }
+      }),
+    );
+  }
 }
 
 // Darwin's O_NOFOLLOW_ANY guards ancestor components as well as the leaf.
@@ -113,6 +173,8 @@ const flags =
 const maxHeader = 2 << 20,
   maxEmbedded = 32 << 20,
   maxLine = 32 << 20,
+  // Every JSONL object must at least carry these four fields.
+  minRow = Buffer.byteLength('{"id":"x","type":"x","startUnix":0,"endUnix":0}'),
   maxRows = 250_000;
 const decoder = new TextDecoder("utf-8", { fatal: true });
 type Fields = Record<string, unknown>;
@@ -207,6 +269,7 @@ const selected = new Map<string, Metric>([
   ["SleepAnalysis", "sleep"],
   ["Workout", "workouts"],
 ]);
+const knownKeys = new Set(archiveKeys.values());
 const units = { steps: "count", active_energy: "kcal", walk_run_distance: "m" };
 const stages = [
   "inBed",
@@ -248,7 +311,7 @@ async function project(
   allowed: Metric[],
   summary: Fields,
   records: unknown,
-  visitRows: (take: (row: Fields) => void) => Promise<void>,
+  visitRows?: (take: (row: Fields) => void) => Promise<void>,
 ): Promise<Pair> {
   check(summary.day === day);
   check(
@@ -265,17 +328,43 @@ async function project(
   const gaps = new Set<Metric>(),
     seen = new Set<string>(),
     remaining = new Map<string, number>();
+  let counted = 0;
   for (const [key, entry] of Object.entries(object(summary.types))) {
     const item = object(entry),
       count = item.records;
-    check(numeric(count) && Number.isSafeInteger(count) && count > 0);
+    check(
+      knownKeys.has(key) &&
+        numeric(count) &&
+        Number.isSafeInteger(count) &&
+        count > 0,
+    );
+    counted += count;
+    check(counted <= records);
     remaining.set(key, count);
     const metric = selected.get(key);
-    if (!metric || !allowed.includes(metric)) continue;
     const missing = item.gaps ?? [];
-    check(Array.isArray(missing));
-    if (missing.length) gaps.add(metric);
-    if (metric === "sleep" || metric === "workouts") continue;
+    check(
+      Array.isArray(missing) && missing.every((v) => typeof v === "string"),
+    );
+    if (
+      !visitRows &&
+      (item.firstUnix !== undefined || item.lastUnix !== undefined)
+    ) {
+      check(
+        numeric(item.firstUnix) &&
+          numeric(item.lastUnix) &&
+          item.firstUnix >= -8.64e12 &&
+          item.lastUnix <= 8.64e12 &&
+          item.firstUnix <= item.lastUnix,
+      );
+    }
+    if (!metric) continue;
+    const permitted = allowed.includes(metric);
+    if (permitted && missing.length) gaps.add(metric);
+    if (metric === "sleep" || metric === "workouts") {
+      if (!visitRows && permitted) gaps.add(metric);
+      continue;
+    }
     const value = item.dailyTotal,
       zone = item.timeZone;
     if (
@@ -285,9 +374,27 @@ async function project(
       timeZone(zone, zones) &&
       item.method === "HKStatisticsCollectionQuery.cumulativeSum" &&
       !missing.includes("mergedDailyTotalUnavailable")
-    )
-      pair.data.totals[metric] = { value, zone };
-    else gaps.add(metric);
+    ) {
+      if (permitted) pair.data.totals[metric] = { value, zone };
+    } else {
+      // A missing HealthKit total is a valid gap. Never promote a malformed
+      // claim to a header-only result in the absence of matching detail.
+      if (!visitRows)
+        check(
+          value === undefined &&
+            (item.unit === undefined || item.unit === units[metric]) &&
+            (item.method === undefined ||
+              item.method === "HKStatisticsCollectionQuery.cumulativeSum") &&
+            (zone === undefined || timeZone(zone, zones)),
+        );
+      if (permitted) gaps.add(metric);
+    }
+  }
+  check(counted === records);
+  if (!visitRows) {
+    pair.data.integrity = "summary_only";
+    pair.data.gaps = [...gaps];
+    return pair;
   }
   await visitRows((row) => {
     const {
@@ -383,6 +490,7 @@ async function decode(
     );
     // The new writer publishes its sidecar first. Do not serve an older
     // embedded snapshot while the matching daily-2 header is still in transit.
+    check(!before.evicted, "not_downloaded");
     check(!before.detail, "pending");
     const pair = await project(
       day,
@@ -409,7 +517,27 @@ async function decode(
       typeof sha256 === "string" &&
       /^[0-9a-f]{64}$/.test(sha256),
   );
-  check(before.detail, "pending");
+  if (!before.detail) {
+    // Only a genuinely absent or cloud-only sidecar reaches this branch.
+    // A local detail must pass full checks, even if it is corrupt or stale.
+    check(numeric(bytes) && Number.isSafeInteger(bytes) && numeric(h.records));
+    const emptyHash = hash("");
+    check(
+      h.records === 0
+        ? bytes === 0 && sha256 === emptyHash
+        : bytes >= h.records * minRow &&
+            bytes <= h.records * (maxLine + 1) &&
+            sha256 !== emptyHash,
+    );
+    if (h.timeZones !== undefined) {
+      const zones = new Map<string, Intl.DateTimeFormat>();
+      check(
+        Array.isArray(h.timeZones) &&
+          h.timeZones.every((z) => timeZone(z, zones)),
+      );
+    }
+    return project(day, allowed, summary, h.records);
+  }
   const data = await open(before.files[1], flags);
   try {
     const st = await data.stat({ bigint: true });
@@ -433,7 +561,6 @@ export async function readPair(
     // Allow system aliases above the grant (e.g. macOS /var -> /private/var).
     const base = join(await realpath(dirname(absolute)), basename(absolute));
     const before = await inspect(base, day);
-    await ensureLocal(before.detail ? before.files : [before.files[0]]);
     const head = await open(before.files[0], flags);
     try {
       const raw = await header(head, before.head);
@@ -445,6 +572,6 @@ export async function readPair(
       await head.close();
     }
   } catch (e) {
-    fail(e);
+    throw problem(e);
   }
 }

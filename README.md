@@ -56,7 +56,7 @@ Giving an agent your inbox and calendar is useful right up until it emails the w
 | 📁 Files     | Scoped folders, text extraction, conditional writes, trash                                                 |
 | 💬 Messages  | Read selected chats and incoming unread SMS, approved iMessage sending                                     |
 
-**[Health Archive](docs/health-archive.md)** adds five optional read-only tools for coverage, daily totals, trends, sleep and training. Use `apple2agent health --help` for an independent local setup. Health is off by default and excluded from the regular profiles and mobile connector.
+**[Health Archive](docs/health-archive.md)** adds five optional read-only tools for coverage, daily totals, trends, sleep and training. Activity totals can use validated summaries while detail downloads. Sleep and workouts require verified records. Use `apple2agent health --help` for an independent local setup. Health is off by default. All regular profiles, including `all`, exclude Health. You can separately [connect Health summaries to ChatGPT](docs/mobile-tunnel.md#health-archive-for-chatgpt).
 
 See the [compatibility matrix](docs/compatibility.md) for per-module verification and limits.
 
@@ -195,7 +195,7 @@ A profile limits which tools the agent can see. Your resource selections still a
 | ---------- | --------------------------- | ---------------------------------------------------------------------------- |
 | `readonly` | 45                          | First run and everyday lookups. No writes of any kind.                       |
 | `calendar` | 9                           | Scheduling assistants. Includes calendar writes to calendars you authorized. |
-| `all`      | 92                          | Full access to every module you enabled.                                     |
+| `all`      | 92                          | All granted capabilities in the regular server, excluding Health.             |
 
 Fewer enabled modules means fewer tools. Smaller tool lists also help the model pick the right tool.
 
@@ -231,6 +231,8 @@ Details: [data flow and permissions](docs/permissions-and-privacy.md).
 ## Remote access (optional)
 
 You can expose your local server to ChatGPT through your own [OpenAI Secure MCP Tunnel](docs/mobile-tunnel.md). Your Mac has to be online, and final send approval still happens on the Mac.
+
+For Health, explicitly grant selected metrics with `--allow-mcp` and pair a [dedicated private tunnel](docs/mobile-tunnel.md#health-archive-for-chatgpt) with `apple2agent health serve`. Queries send the requested summaries and coverage to ChatGPT in the cloud. Verify a read from the intended ChatGPT account before relying on the connection.
 
 ## Known limitations
 

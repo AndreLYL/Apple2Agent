@@ -12,7 +12,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { archiveKeys } from "../src/health/pair-catalog.js";
-import { fingerprint, PairError, readPair } from "../src/health/pair.js";
+import {
+  fingerprint,
+  fingerprints,
+  PairError,
+  readPair,
+} from "../src/health/pair.js";
 import { metrics } from "../src/health/types.js";
 
 const day = "2026-12-25",
@@ -333,7 +338,7 @@ test("daily-1 projects scoped records and defers to incoming daily-2 revisions",
   assert.deepEqual(limited.data.workouts, []);
   assert.equal(limited.data.totals.steps?.value, 88);
   await writeFile(f.header, JSON.stringify(data));
-  await assert.rejects(f.read(), { state: "pending" });
+  assert.equal((await f.read()).data.integrity, "summary_only");
   assert.notEqual(legacy, await fingerprint(f.root, day));
   await rename(missing, f.detail);
   assert.deepEqual(await f.read(), modern);
@@ -387,9 +392,174 @@ test("an evicted or symlinked sidecar never authorizes an embedded snapshot", as
   const stub = join(f.dir, "." + day + ".samples.jsonl.icloud");
   await writeFile(stub, "");
   await assert.rejects(f.read(), { state: "not_downloaded" });
-  await assert.rejects(fingerprint(f.root, day), { state: "not_downloaded" });
+  assert.match(await fingerprint(f.root, day), /\|offline:/);
   await rename(stub, stub + ".old");
   await symlink(stub + ".old", f.detail);
   await assert.rejects(f.read(), invalid);
   await assert.rejects(fingerprint(f.root, day), invalid);
+});
+
+test("daily-2 absent and evicted sidecars expose only scoped, labeled totals and upgrade on arrival", async (t) => {
+  const f = await fixture(t);
+  const { data } = await f.pack([
+    step,
+    sleep,
+    workout,
+    { ...step, type: "HKQuantityTypeIdentifierActiveEnergyBurned" },
+    { ...step, type: "HKQuantityTypeIdentifierDistanceWalkingRunning" },
+  ]);
+  Object.assign(data.summary.types.ActiveEnergyBurned!, total, {
+    dailyTotal: 345.2,
+    unit: "kcal",
+  });
+  Object.assign(data.summary.types.DistanceWalkingRunning!, total, {
+    dailyTotal: 2300,
+    unit: "m",
+  });
+  const update = () =>
+    writeFile(f.header, JSON.stringify({ ...data, timeZones: [zone] }));
+  await update();
+  const all = await f.read();
+  assert.equal(all.ids.length, 5);
+  await rename(f.detail, f.detail + ".held");
+  const rev = await fingerprint(f.root, day);
+  const partial = await f.read();
+  assert.deepEqual(partial, {
+    ids: [],
+    data: {
+      integrity: "summary_only",
+      totals: {
+        steps: { value: 88, zone },
+        active_energy: { value: 345.2, zone },
+        walk_run_distance: { value: 2300, zone },
+      },
+      gaps: ["sleep", "workouts"],
+      sleep: [],
+      workouts: [],
+    },
+  });
+  assert.deepEqual((await readPair(f.root, day, ["steps"])).data, {
+    integrity: "summary_only",
+    totals: { steps: { value: 88, zone } },
+    gaps: [],
+    sleep: [],
+    workouts: [],
+  });
+  assert.deepEqual((await readPair(f.root, day, ["sleep"])).data.totals, {});
+  const stub = join(f.dir, "." + data.detail.file + ".icloud");
+  await writeFile(stub, "not a real sample");
+  assert.deepEqual(await f.read(), partial);
+  const offline = await fingerprint(f.root, day);
+  assert.notEqual(offline, rev);
+  assert.deepEqual(await fingerprints(f.root, [day, "2026-12-26"]), [
+    { day, revision: offline },
+    { day: "2026-12-26", state: "pending" },
+  ]);
+  data.summary.types.StepCount!.dailyTotal = 0;
+  await update();
+  assert.notEqual(await fingerprint(f.root, day), offline);
+  assert.equal((await f.read()).data.totals.steps!.value, 0);
+  await rename(f.detail + ".held", f.detail);
+  const updated = await f.read();
+  assert.equal(updated.data.integrity, undefined);
+  assert.deepEqual(updated.ids, all.ids);
+  assert.equal(updated.data.totals.steps!.value, 0);
+  assert.equal(updated.data.sleep.length, 1);
+  // An old placeholder cannot override an actual, mismatched local file.
+  await writeFile(f.detail, "damaged");
+  await assert.rejects(f.read(), invalid);
+});
+
+test("a standalone header requires a coherent daily-2 manifest and never trusts invalid activity metadata", async (t) => {
+  const f = await fixture(t);
+  const { data } = await f.pack([step]);
+  await rename(f.detail, f.detail + ".held");
+  const set = (value: unknown) => writeFile(f.header, JSON.stringify(value));
+  for (const change of [
+    { schema: "health-archive/daily-1" },
+    { day: "2026-12-26" },
+    { records: 0 },
+    { records: 2 },
+    { records: 1.1 },
+    { records: 250001 },
+    { samples: [] },
+    { timeZones: ["bogus"] },
+    { summary: { ...data.summary, day: "2026-12-20" } },
+    { summary: { day, types: { unknown: { records: 1 } } } },
+    ...[
+      { bytes: -1 },
+      { bytes: 1.2 },
+      { bytes: 0 },
+      { bytes: "50" },
+      { bytes: Number.MAX_SAFE_INTEGER },
+      { sha256: "f".repeat(63) },
+      { sha256: createHash("sha256").update("").digest("hex") },
+      { file: "../other.jsonl" },
+    ].map((d) => ({ detail: { ...data.detail, ...d } })),
+  ]) {
+    await set({ ...data, ...change });
+    await assert.rejects(f.read(), invalid);
+  }
+  for (const change of [
+    { method: "rawSum" },
+    { unit: "m" },
+    { dailyTotal: -1 },
+    { dailyTotal: "99" },
+    { timeZone: "missing" },
+    { records: 0 },
+    { records: 2 },
+    { records: 0.5 },
+    { gaps: ["mergedDailyTotalUnavailable"] },
+    { firstUnix: midnight, lastUnix: midnight - 1 },
+  ]) {
+    await set({
+      ...data,
+      summary: {
+        day,
+        types: { StepCount: { ...total, records: 1, ...change } },
+      },
+    });
+    await assert.rejects(f.read(), invalid);
+  }
+  await set({
+    ...data,
+    summary: {
+      day,
+      types: {
+        StepCount: {
+          unit: "count",
+          records: 1,
+          gaps: ["mergedDailyTotalUnavailable"],
+        },
+      },
+    },
+  });
+  const p = await f.read();
+  assert.deepEqual(p.data.gaps, ["steps"]);
+  assert.deepEqual(p.data.totals, {});
+  await symlink(
+    f.detail + ".held",
+    join(f.dir, "." + data.detail.file + ".icloud"),
+  );
+  await assert.rejects(f.read(), invalid);
+  await assert.rejects(fingerprint(f.root, day), invalid);
+});
+
+test("summary-only handles a valid empty replacement without certifying a deletion", async (t) => {
+  const f = await fixture(t);
+  const { data } = await f.pack([]);
+  await rename(f.detail, f.detail + ".held");
+  assert.deepEqual(await f.read(), {
+    ids: [],
+    data: {
+      integrity: "summary_only",
+      totals: {},
+      sleep: [],
+      workouts: [],
+      gaps: [],
+    },
+  });
+  data.detail.sha256 = "f".repeat(64);
+  await writeFile(f.header, JSON.stringify(data));
+  await assert.rejects(f.read(), invalid);
 });

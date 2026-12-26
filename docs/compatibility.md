@@ -13,8 +13,8 @@ The native code has local macOS/Apple Silicon evidence. Minimum macOS version, I
 | Notes     | Apple Events read/write/move with revisions and private backups                                              | Automated coverage and live resource discovery; full live write acceptance pending                                                  |
 | Drive     | Scoped roots, text extraction, conditional writes, previews                                                  | Real iCloud file creation, updates, eviction, download and version-bound reads verified; format coverage varies by file type            |
 | Messages  | Scoped history, paginated incoming unread SMS via local is_read, and approved iMessage submission            | Experimental; synthetic tests only, no live authorization/send acceptance; SMS/MMS/RCS sending unsupported                          |
-| Health    | Independent local CLI and stdio access to daily-1 and daily-2 summaries, sleep, training and coverage | Build 7 synthetic fixtures and MCP tests. Real iCloud completeness needs separate verification. |
-| Mobile    | Optional private tunnel                                                                                      | Remote reads observed; native final send approval requires the Mac; each user's access and permissions must be verified             |
+| Health    | Local CLI and stdio for daily-1 and daily-2 summaries, sleep, training and coverage. Optional [dedicated ChatGPT tunnel](mobile-tunnel.md#health-archive-for-chatgpt) | Build 7 synthetic fixtures and local MCP tests. Verify ChatGPT reads and iCloud completeness separately. |
+| Mobile    | Optional private tunnel                                                                                      | Remote reads observed for the regular connector. Native final send approval requires the Mac. Verify each user's access and permissions. |
 
 Event acceptance on a Mac covered iCloud Drive file readiness, new QQ inbox messages through MailHub, Notes creation and edits, and a CardDAV birthday. Two local HTTPS subscribers received the same file event independently. Gmail inbox delivery and end-to-end actions in external agents remain unverified for this release.
 
@@ -22,4 +22,4 @@ A QQ Sent-folder subject search did not immediately find a message that folder e
 
 The IMAP/SMTP adapter currently uses independently configured credentials; it does not extract Mac Mail passwords or OAuth tokens. Providers requiring OAuth without an app-password route are not supported by that adapter. Mac Mail integration and protocol integration are separate capabilities.
 
-Supported profiles: `readonly` restricts tools to read-only operations, `calendar` limits the module set but permits authorized calendar writes, `all` exposes enabled/granted modules, and `legacy` retains the original eight tools. Profile selection is not a substitute for account/resource grants.
+Supported profiles: `readonly` restricts tools to read-only operations, `calendar` limits the module set but permits authorized calendar writes, `all` exposes enabled/granted modules, and `legacy` retains the original eight tools. Account and resource grants still apply. All regular profiles exclude Health, including `all`.

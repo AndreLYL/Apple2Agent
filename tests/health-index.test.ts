@@ -178,7 +178,7 @@ test("incremental scan quarantines incomplete, damaged and duplicate days and re
   assert.equal((await scan()).days.invalid, 1);
   assert.deepEqual(read(), [{ day, state: "invalid" }]);
   renameSync(f.body, f.body + ".tmp");
-  assert.equal((await scan()).days.pending, 1);
+  assert.equal((await scan()).days.invalid, 1);
   assert(!read()[0]!.data);
   writeFileSync(f.body, f.text);
   pack(next, "move-id");
@@ -314,7 +314,7 @@ test("recheck and interruption never present old verified values as a new scan",
   await assert.rejects(checking);
   assert.equal(snapshot(dir, grant, day, day).meta.state, "failed");
   assert.deepEqual(snapshot(dir, grant, day, day).days, []);
-  assert.equal((await syncArchive(dir, grant)).days.pending, 1);
+  assert.equal((await syncArchive(dir, grant)).days.summary_only, 1);
   renameSync(file.body + ".waiting", file.body);
   assert.equal((await syncArchive(dir, grant)).days.verified, 1);
 });
@@ -432,6 +432,7 @@ test("embedded archives retain their verification level through mixed queries an
   assert.deepEqual(status().integrity, {
     paired_sha256: 1,
     embedded_counts: 1,
+    summary_only: 0,
   });
   assert.equal(status().metrics.steps.valid_days, 2);
   assert.equal((await syncArchive(dir, grant)).reused, 2);
@@ -443,5 +444,74 @@ test("embedded archives retain their verification level through mixed queries an
   assert.deepEqual(status().integrity, {
     paired_sha256: 2,
     embedded_counts: 0,
+    summary_only: 0,
   });
+});
+
+test("activity summaries can bridge missing sidecars but never prove sleep, workouts or complete history", async (t) => {
+  const { dir, root, pack } = fixture(t);
+  const first = pack(day);
+  const later = pack(next, "late", 0);
+  renameSync(later.body, later.body + ".held");
+  const grant = enable(dir, { root, allowed: [...metrics], mcp: true });
+  const query = (name: string, args: object) =>
+    healthQuery(dir, grant, name, args) as any;
+  const period = { from: day, to: next };
+  const scan = () => syncArchive(dir, grant);
+  assert.equal((await scan()).days.summary_only, 1);
+  const status = query("health_status", period);
+  assert.equal(status.history_complete, null);
+  assert.equal(status.verified_days, 1);
+  assert.equal(status.summary_only_days, 1);
+  assert.equal(status.metrics.steps.valid_days, 2);
+  assert.equal(status.metrics.steps.summary_only_days, 1);
+  assert.equal(status.metrics.active_energy.summary_only_days, 0);
+  assert.deepEqual(status.metrics.workouts.missing_days, [next]);
+  const daily = query("health_daily", { day: next });
+  assert.equal(daily.metrics.steps.value, 0);
+  assert.equal(daily.metrics.steps.integrity, "summary_only");
+  assert.equal(daily.metrics.workouts.count, null);
+  assert.equal(daily.metrics.sleep.reason, "not_verified");
+  const sleep = query("health_sleep", period);
+  assert(sleep.days[0].flags.includes("following_day_unverified"));
+  assert.equal(sleep.days[1].main_sleep_minutes, null);
+  assert.equal(query("health_workouts", period).count, 1);
+  const trend = query("health_trends", {
+    end: next,
+    metric: "steps",
+    period_days: 1,
+    baseline_days: 1,
+  });
+  assert.equal(trend.recent.summary_only_days, 1);
+  assert.equal(trend.baseline.summary_only_days, 0);
+  assert.equal(trend.change_percent, -100);
+  assert.equal((await scan()).reused, 2);
+  renameSync(later.body + ".held", later.body);
+  assert.equal((await scan()).days.verified, 2);
+  assert.equal(query("health_workouts", period).count, 2);
+  writeFileSync(first.body, first.text + "x");
+  assert.equal((await scan()).days.invalid, 1);
+  renameSync(first.body, first.body + ".held");
+  assert.equal((await scan()).days.invalid, 1);
+  assert.equal(query("health_daily", { day }).metrics.steps.value, null);
+  writeFileSync(first.body, first.text);
+  assert.equal((await scan()).days.verified, 2);
+});
+
+test("a missing detail cannot clear an existing cross-day identity conflict", async (t) => {
+  const { dir, root, pack } = fixture(t);
+  const a = pack(day, "overlap");
+  pack(next, "overlap");
+  const grant = enable(dir, { root, allowed: ["steps"], mcp: false });
+  const scan = () => syncArchive(dir, grant);
+  assert.equal((await scan()).days.conflict, 2);
+  renameSync(a.body, a.body + ".held");
+  assert.equal((await scan()).days.conflict, 2);
+  assert(snapshot(dir, grant, day, next).days.every((d) => !d.data));
+  pack(next, "distinct");
+  assert.equal((await scan()).days.summary_only, 1);
+  assert.equal(
+    snapshot(dir, grant, day, next).days[0]?.data?.totals.steps?.value,
+    88,
+  );
 });

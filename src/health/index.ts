@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { openDatabase } from "../core/sqlite.js";
 import { AppError } from "../core/errors.js";
 import { current, indexPath, sourceReady, type Grant } from "./access.js";
-import { fingerprint, PairError, readPair } from "./pair.js";
+import { fingerprints, PairError, readPair } from "./pair.js";
 import type { IndexedDay, Pair, State } from "./types.js";
 
 const schema = `
@@ -15,7 +15,7 @@ const schema = `
   CREATE TABLE IF NOT EXISTS conflicts(a TEXT,b TEXT,PRIMARY KEY(a,b)) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS other_day ON conflicts(b);
   CREATE VIEW IF NOT EXISTS coverage AS
-    SELECT day, CASE WHEN state='verified' AND (
+    SELECT day, CASE WHEN state IN ('verified','summary_only') AND (
       EXISTS(SELECT 1 FROM conflicts WHERE a=day) OR EXISTS(SELECT 1 FROM conflicts WHERE b=day)
     ) THEN 'conflict' ELSE state END AS state, data FROM days;
   CREATE TABLE IF NOT EXISTS scan(key INTEGER PRIMARY KEY, started TEXT, finished TEXT, phase TEXT NOT NULL);
@@ -59,7 +59,21 @@ async function discover(root: string) {
   return { found: days, placeholders };
 }
 
+function rejected(revision: string) {
+  // If a locally visible pair failed validation, removing the bad sidecar
+  // cannot make this same header trustworthy. A new header can be retried.
+  return "rejected:" + revision.split("|")[0];
+}
+
 function install(db: DatabaseSync, day: string, rev: string, pair: Pair) {
+  if (pair.data.integrity === "summary_only") {
+    // No samples or old projected values survive. Keep only previously known
+    // opaque identity evidence so eviction cannot clear a cross-day conflict.
+    db.prepare(
+      "UPDATE days SET revision=?,state='summary_only',data=? WHERE day=?",
+    ).run(rev, JSON.stringify(pair.data), day);
+    return;
+  }
   // Replace a complete day in one commit. Keep unresolved cross-day IDs in
   // quarantine until the other side has also been replaced or cleared.
   db.prepare("DELETE FROM conflicts WHERE a=? OR b=?").run(day, day);
@@ -134,7 +148,20 @@ export async function syncArchive(
       // Derived data only. WAL with NORMAL durability plus bounded batches avoids
       // committing one random-index checkpoint per day during the first import.
       db.exec("PRAGMA cache_size=-32768; PRAGMA synchronous=NORMAL;");
-      db.exec(schema);
+      // Previous indexes exposed conflicts only for verified pairs. Upgrade
+      // the derived view in place without dropping existing ID evidence.
+      if (db.prepare("PRAGMA user_version").get()?.user_version === 0) {
+        write(db, () =>
+          db.exec(
+            "DROP VIEW IF EXISTS coverage;" +
+              schema +
+              // Legacy invalid days lacked a record of which header failed.
+              // Keep the first observed partial revision isolated until repair.
+              "UPDATE days SET revision='rejected:*',data=NULL WHERE state='invalid';" +
+              "PRAGMA user_version=1;",
+          ),
+        );
+      } else db.exec(schema);
       db.prepare(
         "INSERT OR REPLACE INTO scan(key,started,phase) VALUES(1,?,'checking')",
       ).run(stamp());
@@ -153,20 +180,9 @@ export async function syncArchive(
       // Invalidate stale projections before the more expensive body reads.
       for (let start = 0; start < days.length; start += 32) {
         check();
-        const batch = await Promise.all(
-          days.slice(start, start + 32).map(async (day) => {
-            try {
-              return { day, revision: await fingerprint(grant.root, day) };
-            } catch (e) {
-              return {
-                day,
-                state:
-                  placeholders.has(day) && problem(e) === "pending"
-                    ? "not_downloaded"
-                    : problem(e),
-              };
-            }
-          }),
+        const batch = await fingerprints(
+          grant.root,
+          days.slice(start, start + 32),
         );
         check();
         write(db, () => {
@@ -174,13 +190,16 @@ export async function syncArchive(
             const old = known.get(day);
             if (
               revision &&
-              old?.state === "verified" &&
+              (old?.state === "verified" || old?.state === "summary_only") &&
               old.revision === revision
             ) {
               reused++;
               continue;
             }
-            const status = state ?? (old?.revision ? "changed" : "pending");
+            const status =
+              placeholders.has(day) && state === "pending"
+                ? "not_downloaded"
+                : (state ?? (old?.revision ? "changed" : "pending"));
             if (old?.state !== status) mark.run(day, status);
             if (revision) queue.set(day, revision);
           }
@@ -192,19 +211,14 @@ export async function syncArchive(
       const pending: { day: string; revision: string; pair: Pair }[] = [];
       async function flush() {
         if (!pending.length) return;
-        const ready = await Promise.all(
-          pending.map(async ({ day, revision }) => {
-            try {
-              return revision === (await fingerprint(grant.root, day));
-            } catch {
-              return false;
-            }
-          }),
+        const ready = await fingerprints(
+          grant.root,
+          pending.map((item) => item.day),
         );
         check();
         write(db, () => {
           pending.forEach(({ day, revision, pair }, i) => {
-            if (!ready[i]) {
+            if (ready[i]?.revision !== revision) {
               mark.run(day, "changed");
               return;
             }
@@ -220,9 +234,20 @@ export async function syncArchive(
         let pair: Pair;
         try {
           pair = await readPair(grant.root, day, grant.allowed);
+          if (
+            pair.data.integrity === "summary_only" &&
+            (known.get(day)?.revision === rejected(revision) ||
+              known.get(day)?.revision === "rejected:*")
+          )
+            throw new PairError("invalid");
         } catch (e) {
           check();
-          mark.run(day, problem(e));
+          const state = problem(e);
+          if (state === "invalid") {
+            db.prepare(
+              "UPDATE days SET state='invalid',revision=?,data=NULL WHERE day=?",
+            ).run(rejected(revision), day);
+          } else mark.run(day, state);
           continue;
         }
         pending.push({ day, revision, pair });
@@ -309,7 +334,7 @@ export function snapshot(dir: string, grant: Grant, from: string, to: string) {
         const day = String(row.day),
           state = row.state as State;
         days.push(
-          state === "verified"
+          state === "verified" || state === "summary_only"
             ? { day, state, data: JSON.parse(String(row.data)) }
             : { day, state },
         );

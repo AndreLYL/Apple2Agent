@@ -53,9 +53,15 @@ test("coverage separates verified file pairs, missing observations and stale sna
   );
   assert.equal(status.verified_days, 2);
   assert.equal(status.states.not_indexed, 1);
+  assert.deepEqual(status.integrity, {
+    paired_sha256: 2,
+    embedded_counts: 0,
+    summary_only: 0,
+  });
   assert.deepEqual(status.metrics, {
     steps: {
       valid_days: 1,
+      summary_only_days: 0,
       latest_day: prev,
       missing_days: ["2026-12-18", day, today],
     },
@@ -198,7 +204,7 @@ test("sleep keeps ambiguous, short, in-bed only and missing evidence distinct", 
     return run(sleepQuery, [verified(day, { sleep })]).days[0];
   }
   const conflict = inspect(segment(60, 300), {
-    ...segment(90, 140),
+    ...segment(90, 290),
     source: "second-device",
   });
   assert.equal(conflict.main_sleep_minutes, null);
@@ -277,4 +283,170 @@ test("workouts use active duration grouped by activity, withholding overlapping 
   const conflict = run(q, overlapping);
   assert.equal(conflict.days[0].reason, "workout_overlap");
   assert.equal(conflict.count, null);
+});
+
+const alternate = (
+  from: number,
+  to: number,
+  stage = "asleepUnspecified",
+): Sleep => ({
+  ...segment(from, to, stage),
+  source: "opaque-source-secondary",
+});
+function night(...sleep: Sleep[]) {
+  return run(sleepQuery, [
+    verified(prev),
+    verified(day, { sleep }),
+    verified(today),
+  ]).days[0];
+}
+
+test("a staged source wins over a corroborating coarse night without borrowing its nap, awake or in-bed records", () => {
+  const evidence = [
+    segment(0, 125),
+    segment(125, 145, "awake"),
+    segment(145, 300, "asleepDeep"),
+    segment(300, 420, "asleepREM"),
+    alternate(-10, 430),
+    alternate(-20, 435, "inBed"),
+    alternate(60, 75, "awake"),
+    alternate(710, 730),
+  ];
+  const summary = night(...evidence);
+  assert.deepEqual(summary, night(...evidence.reverse()));
+  assert.equal(summary.source_count, 2);
+  assert.equal(summary.source_selection, "staged_consensus");
+  assert.ok(summary.flags.includes("source_timing_disagreement"));
+  assert.equal(summary.main_sleep_minutes, 400);
+  assert.equal(summary.awake_minutes, 20);
+  assert.equal(summary.in_bed_minutes, null);
+  assert.equal(summary.other_sleep_minutes, null);
+  assert.equal(summary.stage_minutes.asleepREM, 120);
+});
+
+test("one coherent source remains usable beside short or bed-only evidence, never mixed", () => {
+  const summary = night(
+    segment(60, 300),
+    alternate(90, 140, "asleepCore"),
+    alternate(30, 330, "inBed"),
+  );
+  assert.equal(summary.source_selection, "only_main_source");
+  assert.equal(summary.main_sleep_minutes, 240);
+  assert.equal(summary.in_bed_minutes, null);
+  assert.equal(summary.other_sleep_minutes, null);
+  const noSleep = night(
+    segment(60, 180, "inBed"),
+    alternate(130, 270, "inBed"),
+  );
+  assert.equal(noSleep.main_sleep_minutes, null);
+  assert.equal(noSleep.in_bed_minutes, null);
+});
+
+test("identical provider copies count once; conflicting ancillary evidence is withheld irrespective of order", () => {
+  const copies = [
+    segment(0, 200),
+    segment(200, 350, "asleepREM"),
+    alternate(0, 200, "asleepCore"),
+    alternate(200, 350, "asleepREM"),
+  ];
+  const mirrored = night(...copies);
+  assert.equal(mirrored.source_selection, "corroborated");
+  assert.equal(mirrored.main_sleep_minutes, 350);
+  assert.equal(mirrored.stage_minutes.asleepCore, 200);
+  const extra = [...copies, alternate(-30, 365, "inBed"), segment(680, 715)];
+  const reduced = night(...extra);
+  assert.deepEqual(reduced, night(...extra.reverse()));
+  assert.equal(reduced.main_sleep_minutes, 350);
+  assert.equal(reduced.other_sleep_minutes, null);
+  assert.equal(reduced.in_bed_minutes, null);
+  assert.ok(reduced.flags.includes("auxiliary_disagreement"));
+  const discordant = night(segment(60, 300), alternate(60, 300, "asleepDeep"));
+  assert.equal(discordant.main_sleep_minutes, 240);
+  assert.equal(discordant.stage_minutes, null);
+});
+
+test("mismatched or equally strong source timelines do not produce a guessed duration", () => {
+  for (const rows of [
+    [segment(0, 320), alternate(260, 700)],
+    [segment(0, 320), alternate(20, 340, "asleepDeep")],
+    [segment(0, 320, "asleepUnspecified"), alternate(10, 330)],
+    [segment(0, 90), segment(180, 320), alternate(0, 320)],
+    [segment(0, 320), { ...alternate(0, 320), zone: "Europe/Berlin" }],
+  ]) {
+    const result = night(...rows);
+    assert.equal(result.source_selection, "unresolved");
+    assert.equal(result.reason, "source_or_zone_conflict");
+    assert.equal(result.main_sleep_minutes, null);
+    assert.deepEqual(result, night(...rows.reverse()));
+  }
+});
+
+test("same-source explicit awake and precise stages override only overlapping coarse minutes", () => {
+  const rows = [
+    segment(0, 415, "asleepUnspecified"),
+    segment(10, 170, "asleepDeep"),
+    segment(170, 195, "awake"),
+    segment(175, 185, "awake"),
+    segment(195, 385, "asleepREM"),
+  ];
+  const main = night(...rows, ...rows);
+  assert.equal(main.main_sleep_minutes, 390);
+  assert.equal(main.awake_minutes, 25);
+  assert.deepEqual(main.stage_minutes, {
+    asleepCore: null,
+    asleepDeep: 160,
+    asleepREM: 190,
+    asleepUnspecified: 40,
+  });
+  assert.equal(main.unclassified_minutes, 0);
+  assert.ok(main.flags.includes("coarse_stage_overlap"));
+  assert.ok(main.flags.includes("awake_overrides_unspecified"));
+  const trimmed = night(
+    segment(0, 350, "asleepUnspecified"),
+    segment(0, 45, "awake"),
+  );
+  assert.equal(trimmed.main_sleep_minutes, 305);
+  assert.ok(trimmed.flags.includes("awake_overrides_unspecified"));
+  assert.equal(
+    night(...rows, segment(202, 207, "awake")).reason,
+    "awake_asleep_conflict",
+  );
+  assert.equal(
+    night(segment(0, 180, "awake"), segment(0, 180, "asleepUnspecified"))
+      .reason,
+    "awake_asleep_conflict",
+  );
+});
+
+test("unverified adjacent dates and summary-only neighbors mark uncertain night boundaries", () => {
+  for (const before of [
+    undefined,
+    {
+      ...verified(prev, { integrity: "summary_only" }),
+      state: "summary_only" as const,
+    },
+  ]) {
+    const days = [
+      ...(before ? [before] : []),
+      verified(day, { sleep: [segment(30, 390), segment(1380, 1435)] }),
+    ];
+    const result = run(sleepQuery, days).days[0];
+    assert.equal(result.main_sleep_minutes, 360);
+    assert.equal(result.other_sleep_minutes, null);
+    assert.ok(result.flags.includes("previous_day_unverified"));
+    assert.ok(result.flags.includes("possible_earlier_sleep"));
+    assert.ok(result.flags.includes("possible_continuation"));
+  }
+});
+
+test("time buckets around midnight never splice records from different providers", () => {
+  const days = [
+    verified(prev, { sleep: [alternate(-100, -10)] }),
+    verified(day, { sleep: [segment(0, 250), alternate(0, 10, "awake")] }),
+    verified(today),
+  ];
+  const result = run(sleepQuery, days).days[0];
+  assert.equal(result.main_sleep_minutes, 250);
+  assert.equal(result.awake_minutes, null);
+  assert.equal(result.source_selection, "only_main_source");
 });

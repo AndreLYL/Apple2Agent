@@ -20,7 +20,7 @@ export interface Workout extends Interval {
   durationSeconds: number;
 }
 export interface Projection {
-  integrity?: "embedded_counts"; // daily-1 lacks a separate detail hash
+  integrity?: "embedded_counts" | "summary_only";
   totals: Partial<Record<Activity, { value: number; zone: string }>>;
   sleep: Sleep[];
   workouts: Workout[];
@@ -28,6 +28,7 @@ export interface Projection {
 }
 export type State =
   | "verified"
+  | "summary_only"
   | "pending"
   | "not_downloaded"
   | "invalid"
@@ -37,7 +38,7 @@ export type State =
 export interface IndexedDay {
   day: string;
   state: State;
-  data?: Projection; // only present for verified
+  data?: Projection; // verified pairs or eligible activity summaries
 }
 export interface Pair {
   data: Projection;

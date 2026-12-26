@@ -25,7 +25,7 @@ function dates(from: string, to: string) {
 }
 
 function integrity(days: string[], data: Map<string, Projection>) {
-  const result = { paired_sha256: 0, embedded_counts: 0 };
+  const result = { paired_sha256: 0, embedded_counts: 0, summary_only: 0 };
   for (const d of days) {
     const entry = data.get(d);
     if (entry) result[entry.integrity ?? "paired_sha256"]++;
@@ -45,6 +45,7 @@ function trend(
     const missing: string[] = [];
     const gaps: string[] = [];
     let total = 0;
+    let summaryOnly = 0;
     for (const day of days) {
       const p = data.get(day);
       const entry = p?.totals[q.metric];
@@ -53,6 +54,7 @@ function trend(
         missing.push(day);
         continue;
       }
+      if (p?.integrity === "summary_only") summaryOnly++;
       zones.add(entry.zone);
       total += entry.value;
     }
@@ -62,6 +64,7 @@ function trend(
       to,
       average: n && Number.isFinite(total) ? total / n : null,
       valid_days: n,
+      summary_only_days: summaryOnly,
       total_days: days.length,
       missing_days: missing,
       detail_gap_days: gaps,
@@ -199,10 +202,20 @@ export function analyze(input: AnalysisInput): Record<string, unknown> {
       "Health metric not enabled.",
       "Choose an enabled metric.",
     );
+  // A standalone header can contribute to activity totals only. Keep it out
+  // of the detail map, even when it is a neighbor of a verified night.
   const data = new Map<string, Projection>();
+  const details = new Map<string, Projection>();
   const states = new Map(input.days.map((d) => [d.day, d.state]));
-  for (const d of input.days)
-    if (d.state === "verified" && d.data) data.set(d.day, d.data);
+  for (const { day, state, data: p } of input.days) {
+    if (!p) continue;
+    if (state === "verified" && p.integrity !== "summary_only") {
+      details.set(day, p);
+      data.set(day, p);
+    } else if (state === "summary_only" && p.integrity === "summary_only") {
+      data.set(day, p);
+    }
+  }
   const info = { tool: q.tool, timezone, history_complete: null };
   if (q.tool === "health_trends") {
     if (q.end >= today) invalid("Trends require completed days.");
@@ -220,10 +233,10 @@ export function analyze(input: AnalysisInput): Record<string, unknown> {
   };
   const state = (day: string) => states.get(day) ?? "not_indexed";
   const overlaps = selected.includes("workouts")
-    ? overlappingDays(data)
+    ? overlappingDays(details)
     : new Set<string>();
   function workouts(day: string) {
-    const p = data.get(day);
+    const p = details.get(day);
     let reason: string | null = null;
     if (!p) reason = "not_verified";
     else if (overlaps.has(day)) reason = "workout_overlap";
@@ -240,9 +253,9 @@ export function analyze(input: AnalysisInput): Record<string, unknown> {
     };
   }
   function sleep(day: string) {
-    if (!data.has(day))
+    if (!details.has(day))
       return { reason: "not_verified", main_sleep_minutes: null };
-    return sleepDay(day, data);
+    return sleepDay(day, details);
   }
   function metric(day: string, m: Metric) {
     if (m === "sleep") return sleep(day);
@@ -258,6 +271,7 @@ export function analyze(input: AnalysisInput): Record<string, unknown> {
       unit: units[m],
       basis,
       time_zone: entry?.zone ?? null,
+      integrity: p ? (p.integrity ?? "paired_sha256") : null,
       detail_gaps: gap,
       reason,
     };
@@ -278,14 +292,19 @@ export function analyze(input: AnalysisInput): Record<string, unknown> {
         selected.map((m) => {
           const missing: string[] = [];
           let latest: string | null = null;
+          let summaryOnly = 0;
           for (const day of period) {
             if (metric(day, m).reason) missing.push(day);
-            else latest = day;
+            else {
+              latest = day;
+              if (state(day) === "summary_only") summaryOnly++;
+            }
           }
           return [
             m,
             {
               valid_days: period.length - missing.length,
+              summary_only_days: summaryOnly,
               latest_day: latest,
               missing_days: missing,
             },
@@ -296,6 +315,7 @@ export function analyze(input: AnalysisInput): Record<string, unknown> {
         ...range,
         total_days: period.length,
         verified_days: counts.verified ?? 0,
+        summary_only_days: counts.summary_only ?? 0,
         states: counts,
         metrics,
       };
