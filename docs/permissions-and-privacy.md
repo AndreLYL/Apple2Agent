@@ -8,6 +8,10 @@ Optional remote: remote client ↔ OpenAI Secure MCP Tunnel ↔ your Mac's tunne
 
 The server returns requested content to the agent client. That client and its model/service may process it remotely. Local hosting does not guarantee that retrieved content stays on the Mac. Apple and mail-provider protocols also contact their respective servers.
 
+## Optional Health Archive
+
+[Health Archive](health-archive.md) requires a separate local metric grant. Its private SQLite index holds selected derived data and hashed sample references. Integrity checks stream complete mixed files on the Mac. Only the dedicated stdio command with explicit MCP permission returns selected summaries and coverage. Any client you connect can request those metrics for multiple dates and may send them to an external model. Disabling access removes the private index. Custom archive paths stay excluded from Drive to protect remaining originals.
+
 ## Credentials and private state
 
 Default private directory: `~/Library/Application Support/Apple2Agent`. `APPLE2AGENT_DATA_DIR` can select a separate directory; never point it inside a public checkout.

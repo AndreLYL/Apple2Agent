@@ -56,6 +56,8 @@ Giving an agent your inbox and calendar is useful right up until it emails the w
 | 📁 Files     | Scoped folders, text extraction, conditional writes, trash                                                 |
 | 💬 Messages  | Read selected chats and incoming unread SMS, approved iMessage sending                                     |
 
+**[Health Archive](docs/health-archive.md)** adds five optional read-only tools for coverage, daily totals, trends, sleep and training. Use `apple2agent health --help` for an independent local setup. Health is off by default and excluded from the regular profiles and mobile connector.
+
 See the [compatibility matrix](docs/compatibility.md) for per-module verification and limits.
 
 Agents can receive signed webhooks when a file is added, updated or ready to read, mail arrives in a selected inbox, a note is added or edited, or a contact’s birthday approaches. Reminder completions and upcoming calendar events are also available. Choose the folders, MailHub accounts and address books each agent can watch. [Event setup and verification (Chinese)](docs/events.md)

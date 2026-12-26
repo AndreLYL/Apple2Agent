@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Read [Health Archive](docs/health-archive.md) daily-2 files through an opt-in local CLI and separate read-only MCP server. Query coverage, daily summaries, activity trends, sleep and workouts. Ordinary Drive grants and watches exclude protected health folders.
+
 ## 0.5.0 — 2026-12-11
 
 - Subscribe to reminder completions, upcoming calendar events, file additions and edits, readable file versions, inbox arrivals, note additions and edits, and upcoming birthdays through signed webhooks.

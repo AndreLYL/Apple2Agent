@@ -43,6 +43,10 @@ for name in sorted(set(filter(None, names))):
     rel = Path(name)
     if reviewed_binaries.get(name) == hashlib.sha256(path.read_bytes()).hexdigest():
         continue
+    if (rel.name.endswith(".samples.jsonl") or re.fullmatch(r"\d{4}-\d{2}-\d{2}\.json", rel.name)
+            or (rel.parent.name == "health" and rel.name.startswith(("grant.json", "reserved.json")))):
+        findings.append({"file": name, "rule": "private-health-data"})
+        continue
     if blocked_parts.intersection(rel.parts) or rel.suffix.lower() in blocked_suffixes or rel.name in blocked_names or rel.name.startswith(".env."):
         findings.append({"file": name, "rule": "private-or-generated-file"})
     try:
