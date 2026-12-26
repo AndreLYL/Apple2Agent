@@ -11,7 +11,7 @@ A local MCP server for macOS. Your agent only sees the resources you pick, and o
 ![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
 ![Node.js 24+](https://img.shields.io/badge/node-%3E%3D24-339933.svg)
 ![MCP server](https://img.shields.io/badge/MCP-server-6e56cf.svg)
-[![Release 0.6.0](https://img.shields.io/badge/release-v0.6.0-blue.svg)](https://github.com/AndreLYL/Apple2Agent/releases/tag/v0.6.0)
+[![Release 0.7.0](https://img.shields.io/badge/release-v0.7.0-blue.svg)](https://github.com/AndreLYL/Apple2Agent/releases/tag/v0.7.0)
 
 [中文](README.zh-CN.md) · [Quick start](#quick-start) · [How approval works](#how-sending-is-approved) · [Compatibility](docs/compatibility.md) · [Privacy](docs/permissions-and-privacy.md)
 
@@ -56,7 +56,7 @@ Giving an agent your inbox and calendar is useful right up until it emails the w
 | 📁 Files     | Scoped folders, text extraction, conditional writes, trash                                                 |
 | 💬 Messages  | Read selected chats and incoming unread SMS, approved iMessage sending                                     |
 
-**[Health Archive](docs/health-archive.md)** adds five optional read-only tools for coverage, daily totals, trends, sleep and training. Activity totals can use validated summaries while detail downloads. Sleep and workouts require verified records. The Mac reads existing daily-1 or daily-2 files. The iPhone exporter is distributed separately. Use `apple2agent health --help` for an independent local setup. Health is off by default. All regular profiles, including `all`, exclude Health. You can separately [connect Health summaries to ChatGPT](docs/mobile-tunnel.md#health-archive-for-chatgpt).
+**[Health Archive](docs/health-archive.md)** offers up to ten read-only tools. In v0.7, use an explicit grant to discover metrics, query time series, compute daily statistics, compare windows or measure paired correlations. Activity totals can use validated summaries while detail downloads. Sleep and workouts require verified records. The Mac reads existing daily-1 or daily-2 files. The iPhone exporter is distributed separately. Use `apple2agent health --help` for an independent local setup. Health is off by default. All regular profiles, including `all`, exclude Health. You can separately [connect Health summaries to ChatGPT](docs/mobile-tunnel.md#health-archive-for-chatgpt).
 
 See the [compatibility matrix](docs/compatibility.md) for per-module verification and limits.
 

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AppError, invalid } from "../core/errors.js";
 import { current, type Grant } from "../health/access.js";
 import { snapshot } from "../health/index.js";
+import { explorationTools, explore } from "../health/explore.js";
 import { analyze } from "../health/analytics.js";
 import { activities, metrics, type HealthQuery } from "../health/types.js";
 
@@ -47,7 +48,8 @@ function denied(): never {
 
 // Health has a dedicated local endpoint. Never merge its tools or capabilities
 // into the legacy/all/readonly registry or pass account context as a grant.
-export function healthTools(grant: Grant) {
+function legacyTools(grant: Grant) {
+  if (!grant.allowed.length) return [];
   const allowed = grant.allowed,
     activity = activities.filter((m) => allowed.includes(m));
   return (Object.keys(schemas) as Tool[]).flatMap((name) => {
@@ -73,13 +75,16 @@ export function healthTools(grant: Grant) {
   });
 }
 
+export function healthTools(grant: Grant) {
+  return [...legacyTools(grant), ...explorationTools(grant)];
+}
 function query(
   grant: Grant,
   name: string,
   input: unknown,
   today: Temporal.PlainDate,
 ): HealthQuery {
-  const def = healthTools(grant).find((t) => t.name === name);
+  const def = legacyTools(grant).find((t) => t.name === name);
   if (!def) denied();
   const parsed = def.schema.safeParse(input);
   if (!parsed.success)
@@ -144,6 +149,9 @@ export function healthQuery(
   input: unknown,
 ) {
   current(dir, grant);
+  if (!Object.hasOwn(schemas, name)) return explore(dir, grant, name, input);
+  if (name === "health_status" && !grant.allowed.length)
+    return explore(dir, grant, "health_metrics", input);
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const today = Temporal.Now.plainDateISO(timezone);
   const q = query(grant, name, input, today);

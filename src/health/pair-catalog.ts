@@ -1,105 +1,230 @@
-// Build 7 catalog. Count *all* types in a mixed file, including those
-// outside the grant. Only explicitly projected keys can enter the index.
-export const archiveKeys = new Map<string, string>([
-  [
-    "HKCategoryTypeIdentifierAudioExposureEvent",
-    "EnvironmentalAudioExposureEvent",
-  ],
-  ["HKWorkoutTypeIdentifier", "Workout"],
-  ["HKWorkoutRouteTypeIdentifier", "WorkoutRoute"],
-  ["HKDataTypeIdentifierHeartbeatSeries", "HeartbeatSeries"],
-  ["HKDataTypeIdentifierElectrocardiogram", "Electrocardiogram"],
-  ["HKDataTypeIdentifierAudiogram", "AudiogramSample"],
-  ["HKActivitySummaryTypeIdentifier", "ActivitySummary"],
-  ["HKDataTypeStateOfMind", "StateOfMind"],
-  ["HKScoredAssessmentTypeIdentifierGAD7", "GAD7"],
-  ["HKScoredAssessmentTypeIdentifierPHQ9", "PHQ9"],
-  ["HKDataTypeUserAnnotatedMedicationConcept", "UserAnnotatedMedication"],
-  [
-    "HKMedicationDoseEventTypeIdentifierMedicationDoseEvent",
-    "MedicationDoseEvent",
-  ],
-  ["HKVisionPrescriptionTypeIdentifier", "VisionPrescription"],
-  ["HKDocumentTypeIdentifierCDA", "CDA"],
-]);
-function add(prefix: string, names: string) {
-  for (const key of names.trim().split(/\s+/))
-    archiveKeys.set(prefix + key, key);
-}
-add(
-  "HKQuantityTypeIdentifier",
-  `
-  AppleSleepingWristTemperature BodyFatPercentage BodyMass BodyMassIndex
-  ElectrodermalActivity Height LeanBodyMass WaistCircumference ActiveEnergyBurned
-  AppleExerciseTime AppleMoveTime AppleStandTime BasalEnergyBurned
-  CrossCountrySkiingSpeed CyclingCadence CyclingFunctionalThresholdPower
-  CyclingPower CyclingSpeed DistanceCrossCountrySkiing DistanceCycling
-  DistanceDownhillSnowSports DistancePaddleSports DistanceRowing
-  DistanceSkatingSports DistanceSwimming DistanceWalkingRunning DistanceWheelchair
-  EstimatedWorkoutEffortScore FlightsClimbed NikeFuel PaddleSportsSpeed
-  PhysicalEffort PushCount RowingSpeed RunningPower RunningSpeed StepCount
-  SwimmingStrokeCount UnderwaterDepth WorkoutEffortScore
-  EnvironmentalAudioExposure EnvironmentalSoundReduction HeadphoneAudioExposure
-  AtrialFibrillationBurden HeartRate HeartRateRecoveryOneMinute
-  HeartRateVariabilityRMSSD HeartRateVariabilitySDNN PeripheralPerfusionIndex
-  RestingHeartRate VO2Max WalkingHeartRateAverage AppleWalkingSteadiness
-  RunningGroundContactTime RunningStrideLength RunningVerticalOscillation
-  SixMinuteWalkTestDistance StairAscentSpeed StairDescentSpeed
-  WalkingAsymmetryPercentage WalkingDoubleSupportPercentage WalkingSpeed
-  WalkingStepLength DietaryBiotin DietaryCaffeine DietaryCalcium
-  DietaryCarbohydrates DietaryChloride DietaryCholesterol DietaryChromium
-  DietaryCopper DietaryEnergyConsumed DietaryFatMonounsaturated
-  DietaryFatPolyunsaturated DietaryFatSaturated DietaryFatTotal DietaryFiber
-  DietaryFolate DietaryIodine DietaryIron DietaryMagnesium DietaryManganese
-  DietaryMolybdenum DietaryNiacin DietaryPantothenicAcid DietaryPhosphorus
-  DietaryPotassium DietaryProtein DietaryRiboflavin DietarySelenium DietarySodium
-  DietarySugar DietaryThiamin DietaryVitaminA DietaryVitaminB12 DietaryVitaminB6
-  DietaryVitaminC DietaryVitaminD DietaryVitaminE DietaryVitaminK DietaryWater
-  DietaryZinc BloodAlcoholContent BloodPressureDiastolic BloodPressureSystolic
-  InsulinDelivery NumberOfAlcoholicBeverages NumberOfTimesFallen TimeInDaylight
-  UVExposure WaterTemperature BasalBodyTemperature
-  AppleSleepingBreathingDisturbances ForcedExpiratoryVolume1 ForcedVitalCapacity
-  InhalerUsage OxygenSaturation PeakExpiratoryFlowRate RespiratoryRate
-  BloodGlucose BodyTemperature
-`,
-);
-add(
-  "HKCategoryTypeIdentifier",
-  `
-  AppleStandHour HeadphoneAudioExposureEvent HighHeartRateEvent HypertensionEvent
-  IrregularHeartRhythmEvent LowCardioFitnessEvent LowHeartRateEvent MindfulSession
-  AppleWalkingSteadinessEvent HandwashingEvent ToothbrushingEvent
-  BleedingAfterMenopause BleedingAfterPregnancy BleedingDuringPregnancy
-  CervicalMucusQuality Contraceptive InfrequentMenstrualCycles
-  IntermenstrualBleeding IrregularMenstrualCycles Lactation MenopausalState
-  MenstrualFlow OvulationTestResult PersistentIntermenstrualBleeding Pregnancy
-  PregnancyTestResult ProgesteroneTestResult ProlongedMenstrualPeriods
-  SexualActivity SleepApneaEvent SleepAnalysis AbdominalCramps Acne
-  AppetiteChanges BladderIncontinence Bloating BreastPain ChestTightnessOrPain
-  Chills Constipation Coughing Diarrhea Dizziness DrySkin Fainting Fatigue Fever
-  GeneralizedBodyAche HairLoss Headache Heartburn HotFlashes LossOfSmell
-  LossOfTaste LowerBackPain MemoryLapse MoodChanges Nausea NightSweats PelvicPain
-  RapidPoundingOrFlutteringHeartbeat RunnyNose ShortnessOfBreath SinusCongestion
-  SkippedHeartbeat SleepChanges SoreThroat VaginalDryness Vomiting Wheezing
-`,
-);
-add(
-  "HKCharacteristicTypeIdentifier",
-  `
-  ActivityMoveMode BiologicalSex BloodType DateOfBirth FitzpatrickSkinType
-  WheelchairUse
-`,
-);
-add(
-  "HKCorrelationTypeIdentifier",
-  `
-  BloodPressure Food
-`,
-);
-add(
-  "HKClinicalTypeIdentifier",
-  `
-  AllergyRecord ClinicalNoteRecord ConditionRecord ImmunizationRecord
-  LabResultRecord MedicationRecord ProcedureRecord VitalSignRecord CoverageRecord
-`,
+// Public Health Archive catalog. These are type definitions, never user data.
+// [HealthKit identifier, archive key, stable CLI/MCP name, display name, kind, wire unit].
+// prettier-ignore
+export const archiveCatalog: readonly (readonly [string,string,string,string,string,string])[] = [
+  ["HKQuantityTypeIdentifierAppleSleepingWristTemperature", "AppleSleepingWristTemperature", "apple_sleeping_wrist_temperature", "睡眠腕温", "Q", "degC"],
+  ["HKQuantityTypeIdentifierBodyFatPercentage", "BodyFatPercentage", "body_fat_percentage", "体脂率", "Q", "%"],
+  ["HKQuantityTypeIdentifierBodyMass", "BodyMass", "body_mass", "体重", "Q", "kg"],
+  ["HKQuantityTypeIdentifierBodyMassIndex", "BodyMassIndex", "body_mass_index", "身体质量指数 BMI", "Q", "count"],
+  ["HKQuantityTypeIdentifierElectrodermalActivity", "ElectrodermalActivity", "electrodermal_activity", "皮电活动", "Q", "S"],
+  ["HKQuantityTypeIdentifierHeight", "Height", "height", "身高", "Q", "m"],
+  ["HKQuantityTypeIdentifierLeanBodyMass", "LeanBodyMass", "lean_body_mass", "去脂体重", "Q", "kg"],
+  ["HKQuantityTypeIdentifierWaistCircumference", "WaistCircumference", "waist_circumference", "腰围", "Q", "m"],
+  ["HKQuantityTypeIdentifierActiveEnergyBurned", "ActiveEnergyBurned", "active_energy", "活动能量", "Q", "kcal"],
+  ["HKQuantityTypeIdentifierAppleExerciseTime", "AppleExerciseTime", "apple_exercise_time", "锻炼时间", "Q", "min"],
+  ["HKQuantityTypeIdentifierAppleMoveTime", "AppleMoveTime", "apple_move_time", "活动时间", "Q", "min"],
+  ["HKQuantityTypeIdentifierAppleStandTime", "AppleStandTime", "apple_stand_time", "站立时间", "Q", "min"],
+  ["HKQuantityTypeIdentifierBasalEnergyBurned", "BasalEnergyBurned", "basal_energy_burned", "静息能量", "Q", "kcal"],
+  ["HKQuantityTypeIdentifierCrossCountrySkiingSpeed", "CrossCountrySkiingSpeed", "cross_country_skiing_speed", "越野滑雪速度", "Q", "m/s"],
+  ["HKQuantityTypeIdentifierCyclingCadence", "CyclingCadence", "cycling_cadence", "骑行踏频", "Q", "count/min"],
+  ["HKQuantityTypeIdentifierCyclingFunctionalThresholdPower", "CyclingFunctionalThresholdPower", "cycling_functional_threshold_power", "骑行功能阈值功率", "Q", "W"],
+  ["HKQuantityTypeIdentifierCyclingPower", "CyclingPower", "cycling_power", "骑行功率", "Q", "W"],
+  ["HKQuantityTypeIdentifierCyclingSpeed", "CyclingSpeed", "cycling_speed", "骑行速度", "Q", "m/s"],
+  ["HKQuantityTypeIdentifierDistanceCrossCountrySkiing", "DistanceCrossCountrySkiing", "distance_cross_country_skiing", "越野滑雪距离", "Q", "m"],
+  ["HKQuantityTypeIdentifierDistanceCycling", "DistanceCycling", "distance_cycling", "骑行距离", "Q", "m"],
+  ["HKQuantityTypeIdentifierDistanceDownhillSnowSports", "DistanceDownhillSnowSports", "distance_downhill_snow_sports", "高山滑雪运动距离", "Q", "m"],
+  ["HKQuantityTypeIdentifierDistancePaddleSports", "DistancePaddleSports", "distance_paddle_sports", "桨板运动距离", "Q", "m"],
+  ["HKQuantityTypeIdentifierDistanceRowing", "DistanceRowing", "distance_rowing", "划船距离", "Q", "m"],
+  ["HKQuantityTypeIdentifierDistanceSkatingSports", "DistanceSkatingSports", "distance_skating_sports", "滑冰距离", "Q", "m"],
+  ["HKQuantityTypeIdentifierDistanceSwimming", "DistanceSwimming", "distance_swimming", "游泳距离", "Q", "m"],
+  ["HKQuantityTypeIdentifierDistanceWalkingRunning", "DistanceWalkingRunning", "walk_run_distance", "步行和跑步距离", "Q", "m"],
+  ["HKQuantityTypeIdentifierDistanceWheelchair", "DistanceWheelchair", "distance_wheelchair", "轮椅距离", "Q", "m"],
+  ["HKQuantityTypeIdentifierEstimatedWorkoutEffortScore", "EstimatedWorkoutEffortScore", "estimated_workout_effort_score", "预估训练负荷评分", "Q", "appleEffortScore"],
+  ["HKQuantityTypeIdentifierFlightsClimbed", "FlightsClimbed", "flights_climbed", "已爬楼层", "Q", "count"],
+  ["HKQuantityTypeIdentifierNikeFuel", "NikeFuel", "nike_fuel", "NikeFuel", "Q", "count"],
+  ["HKQuantityTypeIdentifierPaddleSportsSpeed", "PaddleSportsSpeed", "paddle_sports_speed", "桨板运动速度", "Q", "m/s"],
+  ["HKQuantityTypeIdentifierPhysicalEffort", "PhysicalEffort", "physical_effort", "体力消耗", "Q", "kcal/(kg*hr)"],
+  ["HKQuantityTypeIdentifierPushCount", "PushCount", "push_count", "轮椅推动次数", "Q", "count"],
+  ["HKQuantityTypeIdentifierRowingSpeed", "RowingSpeed", "rowing_speed", "划船速度", "Q", "m/s"],
+  ["HKQuantityTypeIdentifierRunningPower", "RunningPower", "running_power", "跑步功率", "Q", "W"],
+  ["HKQuantityTypeIdentifierRunningSpeed", "RunningSpeed", "running_speed", "跑步速度", "Q", "m/s"],
+  ["HKQuantityTypeIdentifierStepCount", "StepCount", "steps", "步数", "Q", "count"],
+  ["HKQuantityTypeIdentifierSwimmingStrokeCount", "SwimmingStrokeCount", "swimming_stroke_count", "游泳划水次数", "Q", "count"],
+  ["HKQuantityTypeIdentifierUnderwaterDepth", "UnderwaterDepth", "underwater_depth", "水下深度", "Q", "m"],
+  ["HKQuantityTypeIdentifierWorkoutEffortScore", "WorkoutEffortScore", "workout_effort_score", "训练负荷评分", "Q", "appleEffortScore"],
+  ["HKQuantityTypeIdentifierEnvironmentalAudioExposure", "EnvironmentalAudioExposure", "environmental_audio_exposure", "环境音量", "Q", "dBASPL"],
+  ["HKQuantityTypeIdentifierEnvironmentalSoundReduction", "EnvironmentalSoundReduction", "environmental_sound_reduction", "环境降噪量", "Q", "dBASPL"],
+  ["HKQuantityTypeIdentifierHeadphoneAudioExposure", "HeadphoneAudioExposure", "headphone_audio_exposure", "耳机音量", "Q", "dBASPL"],
+  ["HKQuantityTypeIdentifierAtrialFibrillationBurden", "AtrialFibrillationBurden", "atrial_fibrillation_burden", "房颤负荷", "Q", "%"],
+  ["HKQuantityTypeIdentifierHeartRate", "HeartRate", "heart_rate", "心率", "Q", "count/min"],
+  ["HKQuantityTypeIdentifierHeartRateRecoveryOneMinute", "HeartRateRecoveryOneMinute", "heart_rate_recovery_one_minute", "运动后 1 分钟心率恢复", "Q", "count/min"],
+  ["HKQuantityTypeIdentifierHeartRateVariabilityRMSSD", "HeartRateVariabilityRMSSD", "heart_rate_variability_rmssd", "心率变异性（RMSSD）", "Q", "ms"],
+  ["HKQuantityTypeIdentifierHeartRateVariabilitySDNN", "HeartRateVariabilitySDNN", "heart_rate_variability_sdnn", "心率变异性（SDNN）", "Q", "ms"],
+  ["HKQuantityTypeIdentifierPeripheralPerfusionIndex", "PeripheralPerfusionIndex", "peripheral_perfusion_index", "外周灌注指数", "Q", "%"],
+  ["HKQuantityTypeIdentifierRestingHeartRate", "RestingHeartRate", "resting_heart_rate", "静息心率", "Q", "count/min"],
+  ["HKQuantityTypeIdentifierVO2Max", "VO2Max", "vo2_max", "最大摄氧量 VO₂ Max", "Q", "ml/(kg*min)"],
+  ["HKQuantityTypeIdentifierWalkingHeartRateAverage", "WalkingHeartRateAverage", "walking_heart_rate_average", "步行平均心率", "Q", "count/min"],
+  ["HKQuantityTypeIdentifierAppleWalkingSteadiness", "AppleWalkingSteadiness", "apple_walking_steadiness", "步行稳定性", "Q", "%"],
+  ["HKQuantityTypeIdentifierRunningGroundContactTime", "RunningGroundContactTime", "running_ground_contact_time", "跑步触地时间", "Q", "ms"],
+  ["HKQuantityTypeIdentifierRunningStrideLength", "RunningStrideLength", "running_stride_length", "跑步步幅", "Q", "m"],
+  ["HKQuantityTypeIdentifierRunningVerticalOscillation", "RunningVerticalOscillation", "running_vertical_oscillation", "跑步垂直振幅", "Q", "cm"],
+  ["HKQuantityTypeIdentifierSixMinuteWalkTestDistance", "SixMinuteWalkTestDistance", "six_minute_walk_test_distance", "六分钟步行距离", "Q", "m"],
+  ["HKQuantityTypeIdentifierStairAscentSpeed", "StairAscentSpeed", "stair_ascent_speed", "上楼速度", "Q", "m/s"],
+  ["HKQuantityTypeIdentifierStairDescentSpeed", "StairDescentSpeed", "stair_descent_speed", "下楼速度", "Q", "m/s"],
+  ["HKQuantityTypeIdentifierWalkingAsymmetryPercentage", "WalkingAsymmetryPercentage", "walking_asymmetry_percentage", "步行不对称性", "Q", "%"],
+  ["HKQuantityTypeIdentifierWalkingDoubleSupportPercentage", "WalkingDoubleSupportPercentage", "walking_double_support_percentage", "双脚支撑时间", "Q", "%"],
+  ["HKQuantityTypeIdentifierWalkingSpeed", "WalkingSpeed", "walking_speed", "步行速度", "Q", "m/s"],
+  ["HKQuantityTypeIdentifierWalkingStepLength", "WalkingStepLength", "walking_step_length", "步长", "Q", "m"],
+  ["HKQuantityTypeIdentifierDietaryBiotin", "DietaryBiotin", "dietary_biotin", "生物素", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryCaffeine", "DietaryCaffeine", "dietary_caffeine", "咖啡因", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryCalcium", "DietaryCalcium", "dietary_calcium", "钙", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryCarbohydrates", "DietaryCarbohydrates", "dietary_carbohydrates", "碳水化合物", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryChloride", "DietaryChloride", "dietary_chloride", "氯化物", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryCholesterol", "DietaryCholesterol", "dietary_cholesterol", "膳食胆固醇", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryChromium", "DietaryChromium", "dietary_chromium", "铬", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryCopper", "DietaryCopper", "dietary_copper", "铜", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryEnergyConsumed", "DietaryEnergyConsumed", "dietary_energy_consumed", "膳食能量", "Q", "kcal"],
+  ["HKQuantityTypeIdentifierDietaryFatMonounsaturated", "DietaryFatMonounsaturated", "dietary_fat_monounsaturated", "单不饱和脂肪", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryFatPolyunsaturated", "DietaryFatPolyunsaturated", "dietary_fat_polyunsaturated", "多不饱和脂肪", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryFatSaturated", "DietaryFatSaturated", "dietary_fat_saturated", "饱和脂肪", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryFatTotal", "DietaryFatTotal", "dietary_fat_total", "总脂肪", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryFiber", "DietaryFiber", "dietary_fiber", "膳食纤维", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryFolate", "DietaryFolate", "dietary_folate", "叶酸", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryIodine", "DietaryIodine", "dietary_iodine", "碘", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryIron", "DietaryIron", "dietary_iron", "铁", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryMagnesium", "DietaryMagnesium", "dietary_magnesium", "镁", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryManganese", "DietaryManganese", "dietary_manganese", "锰", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryMolybdenum", "DietaryMolybdenum", "dietary_molybdenum", "钼", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryNiacin", "DietaryNiacin", "dietary_niacin", "烟酸", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryPantothenicAcid", "DietaryPantothenicAcid", "dietary_pantothenic_acid", "泛酸", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryPhosphorus", "DietaryPhosphorus", "dietary_phosphorus", "磷", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryPotassium", "DietaryPotassium", "dietary_potassium", "钾", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryProtein", "DietaryProtein", "dietary_protein", "蛋白质", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryRiboflavin", "DietaryRiboflavin", "dietary_riboflavin", "核黄素（维生素 B2）", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietarySelenium", "DietarySelenium", "dietary_selenium", "硒", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietarySodium", "DietarySodium", "dietary_sodium", "钠", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietarySugar", "DietarySugar", "dietary_sugar", "糖", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryThiamin", "DietaryThiamin", "dietary_thiamin", "硫胺素（维生素 B1）", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryVitaminA", "DietaryVitaminA", "dietary_vitamin_a", "维生素 A", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryVitaminB12", "DietaryVitaminB12", "dietary_vitamin_b12", "维生素 B12", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryVitaminB6", "DietaryVitaminB6", "dietary_vitamin_b6", "维生素 B6", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryVitaminC", "DietaryVitaminC", "dietary_vitamin_c", "维生素 C", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryVitaminD", "DietaryVitaminD", "dietary_vitamin_d", "维生素 D", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryVitaminE", "DietaryVitaminE", "dietary_vitamin_e", "维生素 E", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryVitaminK", "DietaryVitaminK", "dietary_vitamin_k", "维生素 K", "Q", "g"],
+  ["HKQuantityTypeIdentifierDietaryWater", "DietaryWater", "dietary_water", "饮水", "Q", "mL"],
+  ["HKQuantityTypeIdentifierDietaryZinc", "DietaryZinc", "dietary_zinc", "锌", "Q", "g"],
+  ["HKQuantityTypeIdentifierBloodAlcoholContent", "BloodAlcoholContent", "blood_alcohol_content", "血液酒精浓度", "Q", "%"],
+  ["HKQuantityTypeIdentifierBloodPressureDiastolic", "BloodPressureDiastolic", "blood_pressure_diastolic", "舒张压", "Q", "mmHg"],
+  ["HKQuantityTypeIdentifierBloodPressureSystolic", "BloodPressureSystolic", "blood_pressure_systolic", "收缩压", "Q", "mmHg"],
+  ["HKQuantityTypeIdentifierInsulinDelivery", "InsulinDelivery", "insulin_delivery", "胰岛素注射量", "Q", "IU"],
+  ["HKQuantityTypeIdentifierNumberOfAlcoholicBeverages", "NumberOfAlcoholicBeverages", "number_of_alcoholic_beverages", "酒精饮品杯数", "Q", "count"],
+  ["HKQuantityTypeIdentifierNumberOfTimesFallen", "NumberOfTimesFallen", "number_of_times_fallen", "跌倒次数", "Q", "count"],
+  ["HKQuantityTypeIdentifierTimeInDaylight", "TimeInDaylight", "time_in_daylight", "日照时间", "Q", "min"],
+  ["HKQuantityTypeIdentifierUVExposure", "UVExposure", "uv_exposure", "紫外线照射", "Q", "count"],
+  ["HKQuantityTypeIdentifierWaterTemperature", "WaterTemperature", "water_temperature", "水温", "Q", "degC"],
+  ["HKQuantityTypeIdentifierBasalBodyTemperature", "BasalBodyTemperature", "basal_body_temperature", "基础体温", "Q", "degC"],
+  ["HKQuantityTypeIdentifierAppleSleepingBreathingDisturbances", "AppleSleepingBreathingDisturbances", "apple_sleeping_breathing_disturbances", "睡眠呼吸干扰", "Q", "count"],
+  ["HKQuantityTypeIdentifierForcedExpiratoryVolume1", "ForcedExpiratoryVolume1", "forced_expiratory_volume1", "第一秒用力呼气量", "Q", "L"],
+  ["HKQuantityTypeIdentifierForcedVitalCapacity", "ForcedVitalCapacity", "forced_vital_capacity", "用力肺活量", "Q", "L"],
+  ["HKQuantityTypeIdentifierInhalerUsage", "InhalerUsage", "inhaler_usage", "吸入器使用次数", "Q", "count"],
+  ["HKQuantityTypeIdentifierOxygenSaturation", "OxygenSaturation", "oxygen_saturation", "血氧饱和度", "Q", "%"],
+  ["HKQuantityTypeIdentifierPeakExpiratoryFlowRate", "PeakExpiratoryFlowRate", "peak_expiratory_flow_rate", "呼气峰值流速", "Q", "L/min"],
+  ["HKQuantityTypeIdentifierRespiratoryRate", "RespiratoryRate", "respiratory_rate", "呼吸频率", "Q", "count/min"],
+  ["HKQuantityTypeIdentifierBloodGlucose", "BloodGlucose", "blood_glucose", "血糖", "Q", "mg/dL"],
+  ["HKQuantityTypeIdentifierBodyTemperature", "BodyTemperature", "body_temperature", "体温", "Q", "degC"],
+  ["HKCategoryTypeIdentifierAppleStandHour", "AppleStandHour", "apple_stand_hour", "站立小时", "C", ""],
+  ["HKCategoryTypeIdentifierAudioExposureEvent", "EnvironmentalAudioExposureEvent", "environmental_audio_exposure_event", "环境音量通知", "C", ""],
+  ["HKCategoryTypeIdentifierHeadphoneAudioExposureEvent", "HeadphoneAudioExposureEvent", "headphone_audio_exposure_event", "耳机音量通知", "C", ""],
+  ["HKCategoryTypeIdentifierHighHeartRateEvent", "HighHeartRateEvent", "high_heart_rate_event", "高心率通知", "C", ""],
+  ["HKCategoryTypeIdentifierHypertensionEvent", "HypertensionEvent", "hypertension_event", "高血压通知", "C", ""],
+  ["HKCategoryTypeIdentifierIrregularHeartRhythmEvent", "IrregularHeartRhythmEvent", "irregular_heart_rhythm_event", "心律不齐通知", "C", ""],
+  ["HKCategoryTypeIdentifierLowCardioFitnessEvent", "LowCardioFitnessEvent", "low_cardio_fitness_event", "心肺适能低下通知", "C", ""],
+  ["HKCategoryTypeIdentifierLowHeartRateEvent", "LowHeartRateEvent", "low_heart_rate_event", "低心率通知", "C", ""],
+  ["HKCategoryTypeIdentifierMindfulSession", "MindfulSession", "mindful_session", "正念时长", "C", ""],
+  ["HKCategoryTypeIdentifierAppleWalkingSteadinessEvent", "AppleWalkingSteadinessEvent", "apple_walking_steadiness_event", "步行稳定性通知", "C", ""],
+  ["HKCategoryTypeIdentifierHandwashingEvent", "HandwashingEvent", "handwashing_event", "洗手", "C", ""],
+  ["HKCategoryTypeIdentifierToothbrushingEvent", "ToothbrushingEvent", "toothbrushing_event", "刷牙", "C", ""],
+  ["HKCategoryTypeIdentifierBleedingAfterMenopause", "BleedingAfterMenopause", "bleeding_after_menopause", "绝经后出血", "C", ""],
+  ["HKCategoryTypeIdentifierBleedingAfterPregnancy", "BleedingAfterPregnancy", "bleeding_after_pregnancy", "产后出血", "C", ""],
+  ["HKCategoryTypeIdentifierBleedingDuringPregnancy", "BleedingDuringPregnancy", "bleeding_during_pregnancy", "孕期出血", "C", ""],
+  ["HKCategoryTypeIdentifierCervicalMucusQuality", "CervicalMucusQuality", "cervical_mucus_quality", "宫颈黏液质量", "C", ""],
+  ["HKCategoryTypeIdentifierContraceptive", "Contraceptive", "contraceptive", "避孕方式", "C", ""],
+  ["HKCategoryTypeIdentifierInfrequentMenstrualCycles", "InfrequentMenstrualCycles", "infrequent_menstrual_cycles", "月经稀发", "C", ""],
+  ["HKCategoryTypeIdentifierIntermenstrualBleeding", "IntermenstrualBleeding", "intermenstrual_bleeding", "经间期出血", "C", ""],
+  ["HKCategoryTypeIdentifierIrregularMenstrualCycles", "IrregularMenstrualCycles", "irregular_menstrual_cycles", "月经周期不规律", "C", ""],
+  ["HKCategoryTypeIdentifierLactation", "Lactation", "lactation", "哺乳", "C", ""],
+  ["HKCategoryTypeIdentifierMenopausalState", "MenopausalState", "menopausal_state", "绝经状态", "C", ""],
+  ["HKCategoryTypeIdentifierMenstrualFlow", "MenstrualFlow", "menstrual_flow", "经期记录", "C", ""],
+  ["HKCategoryTypeIdentifierOvulationTestResult", "OvulationTestResult", "ovulation_test_result", "排卵测试结果", "C", ""],
+  ["HKCategoryTypeIdentifierPersistentIntermenstrualBleeding", "PersistentIntermenstrualBleeding", "persistent_intermenstrual_bleeding", "持续经间期出血", "C", ""],
+  ["HKCategoryTypeIdentifierPregnancy", "Pregnancy", "pregnancy", "怀孕", "C", ""],
+  ["HKCategoryTypeIdentifierPregnancyTestResult", "PregnancyTestResult", "pregnancy_test_result", "妊娠测试结果", "C", ""],
+  ["HKCategoryTypeIdentifierProgesteroneTestResult", "ProgesteroneTestResult", "progesterone_test_result", "孕酮测试结果", "C", ""],
+  ["HKCategoryTypeIdentifierProlongedMenstrualPeriods", "ProlongedMenstrualPeriods", "prolonged_menstrual_periods", "经期延长", "C", ""],
+  ["HKCategoryTypeIdentifierSexualActivity", "SexualActivity", "sexual_activity", "性行为", "C", ""],
+  ["HKCategoryTypeIdentifierSleepApneaEvent", "SleepApneaEvent", "sleep_apnea_event", "睡眠呼吸暂停通知", "C", ""],
+  ["HKCategoryTypeIdentifierSleepAnalysis", "SleepAnalysis", "sleep", "睡眠", "C", ""],
+  ["HKCategoryTypeIdentifierAbdominalCramps", "AbdominalCramps", "abdominal_cramps", "腹部绞痛", "C", ""],
+  ["HKCategoryTypeIdentifierAcne", "Acne", "acne", "痤疮", "C", ""],
+  ["HKCategoryTypeIdentifierAppetiteChanges", "AppetiteChanges", "appetite_changes", "食欲变化", "C", ""],
+  ["HKCategoryTypeIdentifierBladderIncontinence", "BladderIncontinence", "bladder_incontinence", "尿失禁", "C", ""],
+  ["HKCategoryTypeIdentifierBloating", "Bloating", "bloating", "腹胀", "C", ""],
+  ["HKCategoryTypeIdentifierBreastPain", "BreastPain", "breast_pain", "乳房疼痛", "C", ""],
+  ["HKCategoryTypeIdentifierChestTightnessOrPain", "ChestTightnessOrPain", "chest_tightness_or_pain", "胸闷或胸痛", "C", ""],
+  ["HKCategoryTypeIdentifierChills", "Chills", "chills", "发冷", "C", ""],
+  ["HKCategoryTypeIdentifierConstipation", "Constipation", "constipation", "便秘", "C", ""],
+  ["HKCategoryTypeIdentifierCoughing", "Coughing", "coughing", "咳嗽", "C", ""],
+  ["HKCategoryTypeIdentifierDiarrhea", "Diarrhea", "diarrhea", "腹泻", "C", ""],
+  ["HKCategoryTypeIdentifierDizziness", "Dizziness", "dizziness", "头晕", "C", ""],
+  ["HKCategoryTypeIdentifierDrySkin", "DrySkin", "dry_skin", "皮肤干燥", "C", ""],
+  ["HKCategoryTypeIdentifierFainting", "Fainting", "fainting", "昏厥", "C", ""],
+  ["HKCategoryTypeIdentifierFatigue", "Fatigue", "fatigue", "疲劳", "C", ""],
+  ["HKCategoryTypeIdentifierFever", "Fever", "fever", "发热", "C", ""],
+  ["HKCategoryTypeIdentifierGeneralizedBodyAche", "GeneralizedBodyAche", "generalized_body_ache", "全身疼痛", "C", ""],
+  ["HKCategoryTypeIdentifierHairLoss", "HairLoss", "hair_loss", "脱发", "C", ""],
+  ["HKCategoryTypeIdentifierHeadache", "Headache", "headache", "头痛", "C", ""],
+  ["HKCategoryTypeIdentifierHeartburn", "Heartburn", "heartburn", "胃灼热", "C", ""],
+  ["HKCategoryTypeIdentifierHotFlashes", "HotFlashes", "hot_flashes", "潮热", "C", ""],
+  ["HKCategoryTypeIdentifierLossOfSmell", "LossOfSmell", "loss_of_smell", "嗅觉丧失", "C", ""],
+  ["HKCategoryTypeIdentifierLossOfTaste", "LossOfTaste", "loss_of_taste", "味觉丧失", "C", ""],
+  ["HKCategoryTypeIdentifierLowerBackPain", "LowerBackPain", "lower_back_pain", "下背痛", "C", ""],
+  ["HKCategoryTypeIdentifierMemoryLapse", "MemoryLapse", "memory_lapse", "记忆力减退", "C", ""],
+  ["HKCategoryTypeIdentifierMoodChanges", "MoodChanges", "mood_changes", "情绪变化", "C", ""],
+  ["HKCategoryTypeIdentifierNausea", "Nausea", "nausea", "恶心", "C", ""],
+  ["HKCategoryTypeIdentifierNightSweats", "NightSweats", "night_sweats", "盗汗", "C", ""],
+  ["HKCategoryTypeIdentifierPelvicPain", "PelvicPain", "pelvic_pain", "盆腔疼痛", "C", ""],
+  ["HKCategoryTypeIdentifierRapidPoundingOrFlutteringHeartbeat", "RapidPoundingOrFlutteringHeartbeat", "rapid_pounding_or_fluttering_heartbeat", "心悸", "C", ""],
+  ["HKCategoryTypeIdentifierRunnyNose", "RunnyNose", "runny_nose", "流鼻涕", "C", ""],
+  ["HKCategoryTypeIdentifierShortnessOfBreath", "ShortnessOfBreath", "shortness_of_breath", "气短", "C", ""],
+  ["HKCategoryTypeIdentifierSinusCongestion", "SinusCongestion", "sinus_congestion", "鼻窦充血", "C", ""],
+  ["HKCategoryTypeIdentifierSkippedHeartbeat", "SkippedHeartbeat", "skipped_heartbeat", "心跳漏拍", "C", ""],
+  ["HKCategoryTypeIdentifierSleepChanges", "SleepChanges", "sleep_changes", "睡眠变化", "C", ""],
+  ["HKCategoryTypeIdentifierSoreThroat", "SoreThroat", "sore_throat", "咽喉痛", "C", ""],
+  ["HKCategoryTypeIdentifierVaginalDryness", "VaginalDryness", "vaginal_dryness", "阴道干涩", "C", ""],
+  ["HKCategoryTypeIdentifierVomiting", "Vomiting", "vomiting", "呕吐", "C", ""],
+  ["HKCategoryTypeIdentifierWheezing", "Wheezing", "wheezing", "喘息", "C", ""],
+  ["HKWorkoutTypeIdentifier", "Workout", "workouts", "体能训练", "S", ""],
+  ["HKWorkoutRouteTypeIdentifier", "WorkoutRoute", "workout_route", "体能训练路线", "S", ""],
+  ["HKDataTypeIdentifierHeartbeatSeries", "HeartbeatSeries", "heartbeat_series", "心跳序列", "S", ""],
+  ["HKDataTypeIdentifierElectrocardiogram", "Electrocardiogram", "electrocardiogram", "心电图", "S", ""],
+  ["HKDataTypeIdentifierAudiogram", "AudiogramSample", "audiogram_sample", "听力图", "S", ""],
+  ["HKActivitySummaryTypeIdentifier", "ActivitySummary", "activity_summary", "活动圆环摘要", "S", ""],
+  ["HKDataTypeStateOfMind", "StateOfMind", "state_of_mind", "心境", "S", ""],
+  ["HKScoredAssessmentTypeIdentifierGAD7", "GAD7", "gad7", "焦虑风险评估 GAD-7", "T", ""],
+  ["HKScoredAssessmentTypeIdentifierPHQ9", "PHQ9", "phq9", "抑郁风险评估 PHQ-9", "T", ""],
+  ["HKCharacteristicTypeIdentifierActivityMoveMode", "ActivityMoveMode", "activity_move_mode", "活动圆环模式", "P", ""],
+  ["HKCharacteristicTypeIdentifierBiologicalSex", "BiologicalSex", "biological_sex", "生理性别", "P", ""],
+  ["HKCharacteristicTypeIdentifierBloodType", "BloodType", "blood_type", "血型", "P", ""],
+  ["HKCharacteristicTypeIdentifierDateOfBirth", "DateOfBirth", "date_of_birth", "出生日期", "P", ""],
+  ["HKCharacteristicTypeIdentifierFitzpatrickSkinType", "FitzpatrickSkinType", "fitzpatrick_skin_type", "菲茨帕特里克皮肤类型", "P", ""],
+  ["HKCharacteristicTypeIdentifierWheelchairUse", "WheelchairUse", "wheelchair_use", "轮椅使用情况", "P", ""],
+  ["HKCorrelationTypeIdentifierBloodPressure", "BloodPressure", "blood_pressure", "血压组合", "R", ""],
+  ["HKCorrelationTypeIdentifierFood", "Food", "food", "食物与营养关联", "R", ""],
+  ["HKDataTypeUserAnnotatedMedicationConcept", "UserAnnotatedMedication", "user_annotated_medication", "用药清单", "M", ""],
+  ["HKMedicationDoseEventTypeIdentifierMedicationDoseEvent", "MedicationDoseEvent", "medication_dose_event", "服药记录", "M", ""],
+  ["HKVisionPrescriptionTypeIdentifier", "VisionPrescription", "vision_prescription", "视力处方", "V", ""],
+  ["HKClinicalTypeIdentifierAllergyRecord", "AllergyRecord", "allergy_record", "过敏记录", "H", ""],
+  ["HKClinicalTypeIdentifierClinicalNoteRecord", "ClinicalNoteRecord", "clinical_note_record", "临床笔记", "H", ""],
+  ["HKClinicalTypeIdentifierConditionRecord", "ConditionRecord", "condition_record", "诊断与病情", "H", ""],
+  ["HKClinicalTypeIdentifierImmunizationRecord", "ImmunizationRecord", "immunization_record", "疫苗接种", "H", ""],
+  ["HKClinicalTypeIdentifierLabResultRecord", "LabResultRecord", "lab_result_record", "化验结果", "H", ""],
+  ["HKClinicalTypeIdentifierMedicationRecord", "MedicationRecord", "medication_record", "临床用药记录", "H", ""],
+  ["HKClinicalTypeIdentifierProcedureRecord", "ProcedureRecord", "procedure_record", "医疗操作与手术", "H", ""],
+  ["HKClinicalTypeIdentifierVitalSignRecord", "VitalSignRecord", "vital_sign_record", "临床生命体征", "H", ""],
+  ["HKClinicalTypeIdentifierCoverageRecord", "CoverageRecord", "coverage_record", "医疗保险", "H", ""],
+  ["HKDocumentTypeIdentifierCDA", "CDA", "cda", "临床文档 CDA", "D", ""],
+];
+export const archiveKeys = new Map(
+  archiveCatalog.map(([type, key]) => [type, key]),
 );

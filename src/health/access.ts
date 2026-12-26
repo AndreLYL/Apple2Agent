@@ -17,7 +17,8 @@ import { AppError, invalid } from "../core/errors.js";
 import { openDatabase } from "../core/sqlite.js";
 import { overlapsHealth } from "./overlap.js";
 import { readReserved, releaseCandidate, saveReserved } from "./reserved.js";
-import { metrics, type Metric } from "./types.js";
+import { measureIds } from "./measures.js";
+import { metrics } from "./types.js";
 
 export const defaultRoot = () =>
   join(
@@ -36,10 +37,20 @@ const schema = z
     id: z.uuid(),
     root: z.string().refine(isAbsolute),
     identity: z.string(),
-    allowed: z.array(z.enum(metrics)).min(1).max(metrics.length),
+    allowed: z.array(z.enum(metrics)).max(metrics.length),
+    analytics: z
+      .array(z.enum(measureIds))
+      .min(1)
+      .max(measureIds.length)
+      .optional(),
     mcp: z.boolean(),
   })
-  .strict();
+  .strict()
+  .refine((v) =>
+    v.analytics
+      ? metrics.every((k) => v.analytics!.includes(k) === v.allowed.includes(k))
+      : v.allowed.length > 0,
+  );
 export type Grant = z.infer<typeof schema>;
 
 function blocked(): never {
@@ -157,13 +168,19 @@ function purge(dir: string, keep?: string) {
 
 export function enable(
   dir: string,
-  options: { root?: string; allowed: Metric[]; mcp: boolean },
+  options: {
+    root?: string;
+    allowed: string[];
+    mcp: boolean;
+    analytics?: boolean;
+  },
   driveRoots: string[] = [],
 ): Grant {
-  if (
-    !options.allowed.length ||
-    options.allowed.some((m) => !metrics.includes(m))
-  )
+  const all = options.allowed.length === 1 && options.allowed[0] === "all";
+  const requested = all ? measureIds : [...new Set(options.allowed)];
+  const legacy = metrics.filter((k) => requested.includes(k));
+  const expanded = options.analytics || requested.length !== legacy.length;
+  if (!requested.length || requested.some((m) => !measureIds.includes(m)))
     invalid("Select one or more supported health metrics.");
   let root: string, key: string;
   try {
@@ -191,7 +208,8 @@ export function enable(
       id: randomUUID(),
       root,
       identity: key,
-      allowed: [...new Set(options.allowed)].sort(),
+      allowed: legacy.sort(),
+      analytics: expanded ? [...requested].sort() : undefined,
       mcp: options.mcp,
     });
     const old = grantFor(dir);
