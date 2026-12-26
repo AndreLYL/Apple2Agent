@@ -407,3 +407,41 @@ test("CLI auto-detects a simulated Build 7 container with no custom root, no acc
   assert.equal(status.history_complete, null);
   assert.equal(run("disable").enabled, false);
 });
+
+test("embedded archives retain their verification level through mixed queries and paired migration", async (t) => {
+  const { dir, root, pack } = fixture(t);
+  const f = pack(day);
+  pack(next);
+  const original = JSON.parse(f.json);
+  writeFileSync(
+    f.head,
+    JSON.stringify({
+      schema: "health-archive/daily-1",
+      samples: f.text
+        .trim()
+        .split("\n")
+        .map((x) => JSON.parse(x)),
+      summary: original.summary,
+    }),
+  );
+  renameSync(f.body, f.body + ".held");
+  const grant = enable(dir, { root, allowed: ["steps"], mcp: false });
+  const status = () =>
+    healthQuery(dir, grant, "health_status", { from: day, to: next }) as any;
+  assert.equal((await syncArchive(dir, grant)).days.verified, 2);
+  assert.deepEqual(status().integrity, {
+    paired_sha256: 1,
+    embedded_counts: 1,
+  });
+  assert.equal(status().metrics.steps.valid_days, 2);
+  assert.equal((await syncArchive(dir, grant)).reused, 2);
+  renameSync(f.body + ".held", f.body);
+  assert.equal((await syncArchive(dir, grant)).days.pending, 1);
+  assert.equal(status().metrics.steps.valid_days, 1);
+  writeFileSync(f.head, f.json);
+  assert.equal((await syncArchive(dir, grant)).days.verified, 2);
+  assert.deepEqual(status().integrity, {
+    paired_sha256: 2,
+    embedded_counts: 0,
+  });
+});

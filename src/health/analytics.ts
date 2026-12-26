@@ -24,6 +24,15 @@ function dates(from: string, to: string) {
   return result;
 }
 
+function integrity(days: string[], data: Map<string, Projection>) {
+  const result = { paired_sha256: 0, embedded_counts: 0 };
+  for (const d of days) {
+    const entry = data.get(d);
+    if (entry) result[entry.integrity ?? "paired_sha256"]++;
+  }
+  return result;
+}
+
 function trend(
   q: Extract<HealthQuery, { tool: "health_trends" }>,
   data: Map<string, Projection>,
@@ -56,6 +65,7 @@ function trend(
       total_days: days.length,
       missing_days: missing,
       detail_gap_days: gaps,
+      integrity: integrity(days, data),
     };
   }
   const recent = window(start.toString(), q.end);
@@ -206,6 +216,7 @@ export function analyze(input: AnalysisInput): Record<string, unknown> {
     from,
     to,
     includes_today: from <= today && to >= today,
+    integrity: integrity(period, data),
   };
   const state = (day: string) => states.get(day) ?? "not_indexed";
   const overlaps = selected.includes("workouts")

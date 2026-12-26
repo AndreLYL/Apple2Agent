@@ -20,6 +20,7 @@ export interface Workout extends Interval {
   durationSeconds: number;
 }
 export interface Projection {
+  integrity?: "embedded_counts"; // daily-1 lacks a separate detail hash
   totals: Partial<Record<Activity, { value: number; zone: string }>>;
   sleep: Sleep[];
   workouts: Workout[];

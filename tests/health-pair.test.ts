@@ -305,3 +305,91 @@ test("metadata tracks both files; missing files wait, symlinks are refused", asy
   await symlink(f.dir + ".actual", f.dir);
   await assert.rejects(revision(), invalid);
 });
+
+test("daily-1 projects scoped records and defers to incoming daily-2 revisions", async (t) => {
+  const f = await fixture(t);
+  const samples = [step, sleep, workout];
+  const { data } = await f.pack(samples);
+  const modern = await f.read();
+  const embedded = {
+    schema: "health-archive/daily-1",
+    samples,
+    summary: data.summary,
+  };
+  await writeFile(f.header, JSON.stringify(embedded));
+  const mixed = await fingerprint(f.root, day);
+  await assert.rejects(f.read(), { state: "pending" });
+  const missing = f.detail + ".offline";
+  await rename(f.detail, missing);
+  const legacy = await fingerprint(f.root, day);
+  assert.notEqual(mixed, legacy);
+  assert.deepEqual(await f.read(), {
+    ...modern,
+    data: { ...modern.data, integrity: "embedded_counts" },
+  });
+  const limited = await readPair(f.root, day, ["steps"]);
+  assert.equal(limited.ids.length, 1);
+  assert.deepEqual(limited.data.sleep, []);
+  assert.deepEqual(limited.data.workouts, []);
+  assert.equal(limited.data.totals.steps?.value, 88);
+  await writeFile(f.header, JSON.stringify(data));
+  await assert.rejects(f.read(), { state: "pending" });
+  assert.notEqual(legacy, await fingerprint(f.root, day));
+  await rename(missing, f.detail);
+  assert.deepEqual(await f.read(), modern);
+});
+
+test("daily-1 checks summary date, type counts, duplicate IDs, replacements and size", async (t) => {
+  const f = await fixture(t);
+  const schema = "health-archive/daily-1",
+    types = { StepCount: { ...total, records: 1 } };
+  const legacy = { schema, samples: [step], summary: { day, types } };
+  for (const changes of [
+    { summary: { day: "2026-12-24", types } },
+    { summary: { day, types: {} } },
+    { samples: [] },
+    {
+      samples: [step, step],
+      summary: { day, types: { StepCount: { ...total, records: 2 } } },
+    },
+    { samples: [sleep] },
+    { samples: {} },
+    { detail: { file: "../../private" } },
+  ]) {
+    await writeFile(f.header, JSON.stringify({ ...legacy, ...changes }));
+    await assert.rejects(f.read(), invalid);
+  }
+  await writeFile(
+    f.header,
+    JSON.stringify({ schema, samples: [], summary: { day, types: {} } }),
+  );
+  assert.deepEqual((await f.read()).ids, []);
+  await writeFile(
+    f.header,
+    JSON.stringify({
+      ...legacy,
+      samples: [{ ...step, series: "a".repeat(3 << 20) }],
+    }),
+  );
+  assert.equal((await f.read()).data.totals.steps?.value, 88);
+  await writeFile(f.header, JSON.stringify(legacy) + " ".repeat(32 << 20));
+  await assert.rejects(f.read(), invalid);
+});
+
+test("an evicted or symlinked sidecar never authorizes an embedded snapshot", async (t) => {
+  const f = await fixture(t);
+  const data = {
+    schema: "health-archive/daily-1",
+    samples: [],
+    summary: { day, types: {} },
+  };
+  await writeFile(f.header, JSON.stringify(data));
+  const stub = join(f.dir, "." + day + ".samples.jsonl.icloud");
+  await writeFile(stub, "");
+  await assert.rejects(f.read(), { state: "not_downloaded" });
+  await assert.rejects(fingerprint(f.root, day), { state: "not_downloaded" });
+  await rename(stub, stub + ".old");
+  await symlink(stub + ".old", f.detail);
+  await assert.rejects(f.read(), invalid);
+  await assert.rejects(fingerprint(f.root, day), invalid);
+});

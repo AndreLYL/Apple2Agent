@@ -37,6 +37,25 @@ function revision(st: BigIntStats) {
   return [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(":");
 }
 
+// Older iCloud clients represent an evicted file with a hidden stub.
+// A missing sidecar can identify a daily-1 document, a stub never does.
+async function fileRevision(file: string) {
+  const stat = async (path: string) => {
+    try {
+      return revision(await lstat(path, { bigint: true }));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException)?.code !== "ENOENT") throw e;
+      return undefined;
+    }
+  };
+  const current = await stat(file);
+  if (current === undefined) {
+    const stub = join(dirname(file), "." + basename(file) + ".icloud");
+    check((await stat(stub)) === undefined, "not_downloaded");
+  }
+  return current;
+}
+
 async function inspect(root: string, day: string) {
   check(
     /^\d{4}-\d{2}-\d{2}$/.test(day) &&
@@ -50,12 +69,14 @@ async function inspect(root: string, day: string) {
     join(month, day + ".json"),
     join(month, day + ".samples.jsonl"),
   ] as const;
-  const [a, b] = await Promise.all(
-    files.map((file) => lstat(file, { bigint: true })),
-  );
-  const head = revision(a!),
-    detail = revision(b!);
-  return { files, head, detail, fingerprint: head + "|" + detail };
+  const [head, detail] = await Promise.all(files.map(fileRevision));
+  check(head, "pending");
+  return {
+    files,
+    head,
+    detail,
+    fingerprint: head + "|" + (detail ?? "absent"),
+  };
 }
 
 // Both files count. Filling in a missing dailyTotal can change the header alone.
@@ -90,6 +111,7 @@ const flags =
   (process.platform === "darwin" ? 0x20000000 : constants.O_NOFOLLOW);
 
 const maxHeader = 2 << 20,
+  maxEmbedded = 32 << 20,
   maxLine = 32 << 20,
   maxRows = 250_000;
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -105,20 +127,30 @@ function numeric(x: unknown): x is number {
   return typeof x === "number" && Number.isFinite(x);
 }
 
-async function header(file: FileHandle, expected: string) {
+async function header(file: FileHandle, expected: string, prior?: Buffer) {
   const st = await file.stat({ bigint: true });
   check(revision(st) === expected, "changed");
-  check(st.size > 0n && st.size <= maxHeader);
-  const bytes = Buffer.alloc(Number(st.size));
+  check(st.size > 0n && st.size <= maxEmbedded);
+  // Re-check the original bytes in bounded chunks, including legacy documents.
+  const bytes = Buffer.alloc(
+    prior ? Math.min(65536, prior.length) : Number(st.size),
+  );
   let offset = 0;
-  while (offset < bytes.length) {
+  while (offset < st.size) {
     const { bytesRead } = await file.read(
       bytes,
-      offset,
-      bytes.length - offset,
+      prior ? 0 : offset,
+      prior ? bytes.length : bytes.length - offset,
       offset,
     );
     check(bytesRead, "changed");
+    if (prior)
+      check(
+        bytes
+          .subarray(0, bytesRead)
+          .equals(prior.subarray(offset, offset + bytesRead)),
+        "changed",
+      );
     offset += bytesRead;
   }
   return bytes;
@@ -214,30 +246,16 @@ function timeZone(
 async function project(
   day: string,
   allowed: Metric[],
-  h: Fields,
-  file: FileHandle,
-  expected: string,
+  summary: Fields,
+  records: unknown,
+  visitRows: (take: (row: Fields) => void) => Promise<void>,
 ): Promise<Pair> {
-  const summary = object(h.summary),
-    detail = object(h.detail);
+  check(summary.day === day);
   check(
-    h.schema === "health-archive/daily-2" &&
-      h.day === day &&
-      summary.day === day,
-  );
-  check(
-    detail.file === day + ".samples.jsonl" &&
-      typeof detail.sha256 === "string" &&
-      /^[0-9a-f]{64}$/.test(detail.sha256),
-  );
-  const st = await file.stat({ bigint: true });
-  check(revision(st) === expected, "changed");
-  check(detail.bytes === Number(st.size));
-  check(
-    numeric(h.records) &&
-      Number.isSafeInteger(h.records) &&
-      h.records >= 0 &&
-      h.records <= maxRows,
+    numeric(records) &&
+      Number.isSafeInteger(records) &&
+      records >= 0 &&
+      records <= maxRows,
   );
   const pair: Pair = {
     data: { totals: {}, sleep: [], workouts: [], gaps: [] },
@@ -271,7 +289,7 @@ async function project(
       pair.data.totals[metric] = { value, zone };
     else gaps.add(metric);
   }
-  await visit(file, detail.bytes, detail.sha256, (row) => {
+  await visitRows((row) => {
     const {
       id,
       type,
@@ -342,9 +360,67 @@ async function project(
       pair.data.workouts.push({ ...interval, activity, durationSeconds });
     } else gaps.add(metric);
   });
-  check(seen.size === h.records && remaining.size === 0);
+  check(seen.size === records && remaining.size === 0);
   pair.data.gaps = [...gaps];
   return pair;
+}
+
+async function decode(
+  day: string,
+  allowed: Metric[],
+  raw: Buffer,
+  before: Awaited<ReturnType<typeof inspect>>,
+): Promise<Pair> {
+  const h = parse(raw),
+    summary = object(h.summary);
+  if (h.schema === "health-archive/daily-1") {
+    const rows = h.samples;
+    check(
+      Array.isArray(rows) &&
+        h.detail === undefined &&
+        (h.day === undefined || h.day === day) &&
+        (h.records === undefined || h.records === rows.length),
+    );
+    // The new writer publishes its sidecar first. Do not serve an older
+    // embedded snapshot while the matching daily-2 header is still in transit.
+    check(!before.detail, "pending");
+    const pair = await project(
+      day,
+      allowed,
+      summary,
+      rows.length,
+      async (take) => {
+        for (const row of rows) take(object(row));
+      },
+    );
+    pair.data.integrity = "embedded_counts";
+    return pair;
+  }
+
+  check(
+    h.schema === "health-archive/daily-2" &&
+      h.day === day &&
+      raw.length <= maxHeader &&
+      h.samples === undefined,
+  );
+  const { file, bytes, sha256 } = object(h.detail);
+  check(
+    file === day + ".samples.jsonl" &&
+      typeof sha256 === "string" &&
+      /^[0-9a-f]{64}$/.test(sha256),
+  );
+  check(before.detail, "pending");
+  const data = await open(before.files[1], flags);
+  try {
+    const st = await data.stat({ bigint: true });
+    check(revision(st) === before.detail, "changed");
+    check(bytes === Number(st.size));
+    return await project(day, allowed, summary, h.records, (take) =>
+      visit(data, bytes, sha256, take),
+    );
+  } finally {
+    await data.close();
+  }
 }
 
 export async function readPair(
@@ -357,25 +433,14 @@ export async function readPair(
     // Allow system aliases above the grant (e.g. macOS /var -> /private/var).
     const base = join(await realpath(dirname(absolute)), basename(absolute));
     const before = await inspect(base, day);
-    await ensureLocal(before.files);
+    await ensureLocal(before.detail ? before.files : [before.files[0]]);
     const head = await open(before.files[0], flags);
     try {
       const raw = await header(head, before.head);
-      const detail = await open(before.files[1], flags);
-      try {
-        const result = await project(
-          day,
-          allowed,
-          parse(raw),
-          detail,
-          before.detail,
-        );
-        check(raw.equals(await header(head, before.head)), "changed");
-        check(before.fingerprint === (await fingerprint(base, day)), "changed");
-        return result;
-      } finally {
-        await detail.close();
-      }
+      const result = await decode(day, allowed, raw, before);
+      await header(head, before.head, raw);
+      check(before.fingerprint === (await fingerprint(base, day)), "changed");
+      return result;
     } finally {
       await head.close();
     }
