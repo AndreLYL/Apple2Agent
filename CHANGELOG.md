@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 — 2026-12-26
 
 - Read [Health Archive](docs/health-archive.md) daily-1 and daily-2 files through an opt-in local CLI and separate read-only MCP server. Query coverage, daily summaries, activity trends, sleep and workouts. Distinguish standalone activity summaries from verified pairs, quarantine mismatches and reconcile overlapping sleep sources. Ordinary Drive grants and watches exclude protected health folders.
+- Check per-type time bounds and require full validation before releasing an invalid date from quarantine. The first sync revalidates indexes created by preview versions.
+- Update mail parsing, HTML parsing and HTTP dependencies. Use a patched DOM utility through an htmlparser2 override for html-to-text.
+
+The iPhone exporter is separate. Upgrade and restart existing Drive processes before relying on folder exclusions. Review overlapping Drive grants in every data directory. See [upgrade notes](docs/health-archive.md#upgrading).
 
 ## 0.5.0 — 2026-12-11
 

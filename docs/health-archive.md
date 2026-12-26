@@ -2,6 +2,14 @@
 
 Apple2Agent can index an existing `health-archive/daily-2` archive and earlier `daily-1` documents on a Mac. Run `apple2agent health --help` after building. This feature is off by default and independent of Mail, Calendar, the regular profiles and the standard remote connector. It works with the local CLI alone. Adding `--allow-mcp` explicitly permits a separate stdio client to receive the selected summaries and coverage. For [ChatGPT access](mobile-tunnel.md#health-archive-for-chatgpt), explicitly pair a dedicated private tunnel. ChatGPT receives requested health summaries in the cloud. Keep the private index on the Mac.
 
+## Upgrading
+
+This source release reads files already on the Mac. The iPhone exporter is separate. Run `apple2agent health sync` after upgrading a preview index. The first pass checks all files again. A previously rejected date needs a valid full pair or embedded file to return to service.
+
+Update and restart regular Drive clients and watchers, too. Even with Health disabled, this version blocks an entire Drive root that overlaps the default archive or its private Health directory. Choose a narrower Drive root for ordinary files. Custom exclusions belong to one `APPLE2AGENT_DATA_DIR`. Separate installations do not share these lists. Remove overlapping grants in each installation before granting any client access.
+
+升级预览版后，请执行一次 `apple2agent health sync` 全量复核。普通 Drive 服务和监控也需要更新并重启。即使健康功能关闭，与默认归档或健康私有目录重叠的整个 Drive 授权根仍会停用。请改用范围更小的普通文件目录。自选目录的排除清单只在同一个 `APPLE2AGENT_DATA_DIR` 中生效。如果有多个数据目录，请分别移除重叠授权。
+
 ## 第一次使用
 
 准备好已经同步到 Mac 的「健康归档」文件。只使用健康功能时，可以跳过 Apple 账号及其他模块配置。本文使用安装后的 `apple2agent`，在源码目录完成 `npm run build` 后也可以换成 `node dist/cli.js`。
@@ -93,7 +101,7 @@ apple2agent health sync
 
 - `checking` 正在检查文件变化或检查中断，此时不展示旧结果。`importing` 仅可用本轮已确认的部分数据。长时间没有进展可重新执行 `sync`。`failed` 和 `unavailable` 不提供旧健康值。
 - `scanned` 表示扫描结束。请另看各日期状态。`verified` 表示当前索引中该日通过对应格式的校验。结果的 `integrity` 区分 `paired_sha256`（双文件）和 `embedded_counts`（旧版内嵌明细）天数。`pending` 表示缺文件或迁移中，`not_downloaded` 仍是占位，`changed` 表示读取时发生变化，`invalid` 表示格式、容量或完整性校验失败，`unavailable` 表示本机暂时无法读取，`conflict` 表示授权记录跨日重复。异常日不参与当前计算。让云盘完成同步后再次扫描，持续异常时检查 App 导出情况。
-- 同一天只有摘要发生变化也会重新导入。合法的零条摘要配空明细会清除旧投影。明细到达后重新走完整校验。发现本地明细和摘要不符时整天隔离，同一摘要下移走损坏的明细也不能恢复活动合计。跨日重复证据保留到对应文件通过重新校验。
+- 同一天只有摘要发生变化也会重新导入。合法的零条摘要配空明细会清除旧投影。明细到达后重新走完整校验。摘要提供时间范围时，配对会核对每类记录的最早起点和最晚终点。已判定无效的日期须重新通过完整校验才能解除隔离，单独更新摘要不解除隔离。跨日重复证据保留到对应文件通过重新校验。
 - App 的“累计写入”和“系统已确认”分别表示本机回读与设备端上传状态。Mac 需要另行检查文件配对。`history_complete` 始终为 null。归档看不到的日期可能没有样本、未同步、权限不足或尚未完成导出。文件校验只能检查一致性，不能证明来源真实性或 HealthKit 已读完。
 - 建议选取普通日、多设备活动日、跨午夜睡眠日，对照 iPhone 健康中的同一天和相同时区核查步数、活动能量、距离、睡眠区间和训练时长。不要把 222 种已知文件标识视为 222 个可查询指标。
 

@@ -1,6 +1,6 @@
 {
   "name": "apple2agent",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "Personal Apple services MCP hub with local capabilities and a private mobile connector",
   "type": "module",
@@ -27,7 +27,7 @@
     "html-to-text": "10.0.1",
     "ical.js": "2.2.1",
     "imapflow": "2.11.0",
-    "mailparser": "3.14.3",
+    "mailparser": "3.15.13",
     "nodemailer": "10.5.0",
     "tsdav": "2.5.0",
     "zod": "4.6.7"
@@ -42,5 +42,10 @@
     "tsx": "4.23.15",
     "typescript": "7.0.2"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "overrides": {
+    "html-to-text": {
+      "htmlparser2": "12.0.0"
+    }
+  }
 }
