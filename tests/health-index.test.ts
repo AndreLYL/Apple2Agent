@@ -1,6 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import {
   mkdirSync,
   mkdtempSync,
@@ -9,6 +10,7 @@ import {
   rmSync,
   existsSync,
   renameSync,
+  utimesSync,
   chmodSync,
   readdirSync,
 } from "node:fs";
@@ -514,4 +516,77 @@ test("a missing detail cannot clear an existing cross-day identity conflict", as
     snapshot(dir, grant, day, next).days[0]?.data?.totals.steps?.value,
     88,
   );
+});
+
+test("rejected pairs remain quarantined across header touches, replacement and eviction until fully verified", async (t) => {
+  const { dir, root, pack } = fixture(t);
+  const f = pack(day);
+  const grant = enable(dir, { root, allowed: ["steps"], mcp: false });
+  const scan = () => syncArchive(dir, grant);
+  writeFileSync(f.body, f.text.replace('"value":100', '"value":101'));
+  assert.equal((await scan()).days.invalid, 1);
+  renameSync(f.body, f.body + ".held");
+  utimesSync(f.head, 1234567890, 1234567890);
+  assert.equal((await scan()).days.invalid, 1);
+  renameSync(f.head, f.head + ".held");
+  assert.equal((await scan()).days.pending, 1);
+  writeFileSync(f.head, f.json);
+  assert.equal((await scan()).days.invalid, 1);
+  writeFileSync(f.head, f.json.replace('"dailyTotal":88', '"dailyTotal":99'));
+  assert.equal((await scan()).days.invalid, 1);
+  assert.deepEqual(snapshot(dir, grant, day, day).days, [
+    { day, state: "invalid" },
+  ]);
+  writeFileSync(f.body, f.text);
+  assert.equal((await scan()).days.verified, 1);
+  assert.equal(
+    snapshot(dir, grant, day, day).days[0]?.data?.totals.steps?.value,
+    99,
+  );
+  renameSync(f.body, f.body + ".evicted");
+  assert.equal((await scan()).days.summary_only, 1);
+});
+
+test("pre-upgrade indexes recheck unchanged data and preserve a rejected revision through a pending scan", async (t) => {
+  const { dir, root, pack } = fixture(t);
+  const f = pack(day);
+  pack(next);
+  const grant = enable(dir, { root, allowed: ["steps"], mcp: false });
+  const scan = () => syncArchive(dir, grant);
+  assert.equal((await scan()).days.verified, 2);
+  renameSync(f.body, f.body + ".held");
+  const db = new DatabaseSync(indexPath(dir, grant));
+  try {
+    db.exec("PRAGMA user_version=1");
+    db.prepare(
+      "UPDATE days SET revision='rejected:old-meta',state='pending',data=NULL WHERE day=?",
+    ).run(day);
+  } finally {
+    db.close();
+  }
+  assert.deepEqual(snapshot(dir, grant, day, next).days, []);
+  const migrated = await scan();
+  assert.equal(migrated.reused, 0);
+  assert.deepEqual(migrated.days, { invalid: 1, verified: 1 });
+  assert.equal((await scan()).reused, 1);
+  renameSync(f.body + ".held", f.body);
+  assert.equal((await scan()).days.verified, 2);
+});
+
+test("older readers refuse a future index without changing its scan state", async (t) => {
+  const { dir, root, pack } = fixture(t);
+  pack(day);
+  const grant = enable(dir, { root, allowed: ["steps"], mcp: false });
+  await syncArchive(dir, grant);
+  const db = new DatabaseSync(indexPath(dir, grant));
+  try {
+    db.exec("PRAGMA user_version=99");
+    assert.deepEqual(snapshot(dir, grant, day, day).days, []);
+    await assert.rejects(syncArchive(dir, grant), {
+      code: "HEALTH_SOURCE_UNAVAILABLE",
+    });
+    assert.equal(db.prepare("SELECT phase FROM scan").get()?.phase, "scanned");
+  } finally {
+    db.close();
+  }
 });

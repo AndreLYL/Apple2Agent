@@ -59,11 +59,10 @@ async function discover(root: string) {
   return { found: days, placeholders };
 }
 
-function rejected(revision: string) {
-  // If a locally visible pair failed validation, removing the bad sidecar
-  // cannot make this same header trustworthy. A new header can be retried.
-  return "rejected:" + revision.split("|")[0];
-}
+// Cloud clients can touch or replace a header without changing its bytes.
+// Only a fully validated day may clear a prior rejection, never metadata.
+const rejected = "rejected:*";
+const indexVersion = 2;
 
 function install(db: DatabaseSync, day: string, rev: string, pair: Pair) {
   if (pair.data.integrity === "summary_only") {
@@ -144,27 +143,35 @@ export async function syncArchive(
     }
     check();
     const db = openDatabase(path);
+    let started = false;
     try {
       // Derived data only. WAL with NORMAL durability plus bounded batches avoids
       // committing one random-index checkpoint per day during the first import.
       db.exec("PRAGMA cache_size=-32768; PRAGMA synchronous=NORMAL;");
-      // Previous indexes exposed conflicts only for verified pairs. Upgrade
-      // the derived view in place without dropping existing ID evidence.
-      if (db.prepare("PRAGMA user_version").get()?.user_version === 0) {
+      const version = Number(
+        db.prepare("PRAGMA user_version").get()?.user_version,
+      );
+      if (version > indexVersion) unavailable();
+      if (version < indexVersion) {
+        // Revalidate old projections once under the stricter pair checks.
+        // Keep duplicate evidence and rejected days even if their last scan
+        // only saw a placeholder or a missing file.
         write(db, () =>
           db.exec(
             "DROP VIEW IF EXISTS coverage;" +
               schema +
-              // Legacy invalid days lacked a record of which header failed.
-              // Keep the first observed partial revision isolated until repair.
-              "UPDATE days SET revision='rejected:*',data=NULL WHERE state='invalid';" +
-              "PRAGMA user_version=1;",
+              `UPDATE days SET revision=CASE
+                WHEN state='invalid' OR revision LIKE 'rejected:%' THEN '${rejected}'
+                ELSE NULL END, state='changed',data=NULL;
+               UPDATE scan SET phase='checking',finished=NULL;
+               PRAGMA user_version=${indexVersion};`,
           ),
         );
       } else db.exec(schema);
       db.prepare(
         "INSERT OR REPLACE INTO scan(key,started,phase) VALUES(1,?,'checking')",
       ).run(stamp());
+      started = true;
       const known = new Map(
         db
           .prepare("SELECT day,state,revision FROM days")
@@ -173,8 +180,12 @@ export async function syncArchive(
       );
       const { found, placeholders } = await discover(grant.root);
       const days = [...new Set([...found, ...known.keys()])].sort().reverse();
-      const mark = db.prepare(`INSERT INTO days(day,state) VALUES(?,?)
-        ON CONFLICT(day) DO UPDATE SET state=excluded.state`);
+      const update =
+        db.prepare(`INSERT INTO days(day,state,revision) VALUES(?,?,?)
+        ON CONFLICT(day) DO UPDATE SET state=excluded.state,
+          revision=COALESCE(excluded.revision,days.revision),data=NULL`);
+      const mark = (day: string, state: State) =>
+        update.run(day, state, state === "invalid" ? rejected : null);
       const queue = new Map<string, string>();
       let reused = 0;
       // Invalidate stale projections before the more expensive body reads.
@@ -200,7 +211,7 @@ export async function syncArchive(
               placeholders.has(day) && state === "pending"
                 ? "not_downloaded"
                 : (state ?? (old?.revision ? "changed" : "pending"));
-            if (old?.state !== status) mark.run(day, status);
+            if (old?.state !== status) mark(day, status);
             if (revision) queue.set(day, revision);
           }
         });
@@ -219,7 +230,7 @@ export async function syncArchive(
         write(db, () => {
           pending.forEach(({ day, revision, pair }, i) => {
             if (ready[i]?.revision !== revision) {
-              mark.run(day, "changed");
+              mark(day, "changed");
               return;
             }
             install(db, day, revision, pair);
@@ -236,18 +247,12 @@ export async function syncArchive(
           pair = await readPair(grant.root, day, grant.allowed);
           if (
             pair.data.integrity === "summary_only" &&
-            (known.get(day)?.revision === rejected(revision) ||
-              known.get(day)?.revision === "rejected:*")
+            known.get(day)?.revision === rejected
           )
             throw new PairError("invalid");
         } catch (e) {
           check();
-          const state = problem(e);
-          if (state === "invalid") {
-            db.prepare(
-              "UPDATE days SET state='invalid',revision=?,data=NULL WHERE day=?",
-            ).run(rejected(revision), day);
-          } else mark.run(day, state);
+          mark(day, problem(e));
           continue;
         }
         pending.push({ day, revision, pair });
@@ -275,9 +280,10 @@ export async function syncArchive(
         history_complete: null,
       };
     } catch (e) {
-      db.prepare("UPDATE scan SET finished=?,phase='failed' WHERE key=1").run(
-        stamp(),
-      );
+      if (started)
+        db.prepare("UPDATE scan SET finished=?,phase='failed' WHERE key=1").run(
+          stamp(),
+        );
       throw e;
     } finally {
       db.close();
@@ -302,6 +308,8 @@ export function snapshot(dir: string, grant: Grant, from: string, to: string) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     db.exec("PRAGMA busy_timeout=1000; BEGIN");
+    if (db.prepare("PRAGMA user_version").get()?.user_version !== indexVersion)
+      return empty;
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='scan'").get())
       return empty;
     const scan = db

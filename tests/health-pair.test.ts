@@ -563,3 +563,53 @@ test("summary-only handles a valid empty replacement without certifying a deleti
   await writeFile(f.header, JSON.stringify(data));
   await assert.rejects(f.read(), invalid);
 });
+
+test("summary bounds match the earliest start and latest end regardless of row order", async (t) => {
+  const f = await fixture(t);
+  const { data } = await f.pack([
+    { ...step, id: "later", startUnix: midnight + 30, endUnix: midnight + 90 },
+    step,
+    sleep,
+  ]);
+  const bounds = data.summary.types.StepCount!;
+  Object.assign(bounds, { firstUnix: midnight, lastUnix: midnight + 90 });
+  Object.assign(data.summary.types.SleepAnalysis!, {
+    firstUnix: sleep.startUnix,
+    lastUnix: sleep.endUnix,
+  });
+  const save = () => writeFile(f.header, JSON.stringify(data));
+  await save();
+  assert.equal((await f.read()).data.totals.steps?.value, 88);
+  bounds.lastUnix = midnight + 89;
+  await save();
+  await assert.rejects(f.read(), invalid);
+  bounds.lastUnix = midnight + 90;
+  bounds.firstUnix = midnight - 86400;
+  await save();
+  await assert.rejects(f.read(), invalid);
+});
+
+test("standalone date bounds respect ingestion zones, travel and overnight sleep", async (t) => {
+  const f = await fixture(t);
+  const { data } = await f.pack([step, sleep]);
+  const item = data.summary.types.StepCount!;
+  Object.assign(item, {
+    firstUnix: midnight,
+    lastUnix: midnight,
+    timeZone: "UTC",
+  });
+  Object.assign(data.summary.types.SleepAnalysis!, {
+    firstUnix: sleep.startUnix,
+    lastUnix: sleep.endUnix,
+  });
+  await rm(f.detail);
+  const save = (timeZones?: string[]) =>
+    writeFile(f.header, JSON.stringify({ ...data, timeZones }));
+  await save([zone]);
+  assert.equal((await f.read()).data.integrity, "summary_only");
+  item.firstUnix = midnight - 10 * 86400;
+  await save([zone]);
+  await assert.rejects(f.read(), invalid);
+  await save();
+  await assert.rejects(f.read(), invalid);
+});

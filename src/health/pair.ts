@@ -312,6 +312,7 @@ async function project(
   summary: Fields,
   records: unknown,
   visitRows?: (take: (row: Fields) => void) => Promise<void>,
+  archiveZones?: unknown,
 ): Promise<Pair> {
   check(summary.day === day);
   check(
@@ -325,6 +326,16 @@ async function project(
     ids: [],
   };
   const zones = new Map<string, Intl.DateTimeFormat>();
+  if (archiveZones !== undefined)
+    check(
+      Array.isArray(archiveZones) &&
+        archiveZones.every((z) => timeZone(z, zones)),
+    );
+  const ingestionZones = [...zones.values()];
+  const bounds = new Map<
+    string,
+    { first: number; last: number; minStart: number; maxEnd: number }
+  >();
   const gaps = new Set<Metric>(),
     seen = new Set<string>(),
     remaining = new Map<string, number>();
@@ -346,10 +357,7 @@ async function project(
     check(
       Array.isArray(missing) && missing.every((v) => typeof v === "string"),
     );
-    if (
-      !visitRows &&
-      (item.firstUnix !== undefined || item.lastUnix !== undefined)
-    ) {
+    if (item.firstUnix !== undefined || item.lastUnix !== undefined) {
       check(
         numeric(item.firstUnix) &&
           numeric(item.lastUnix) &&
@@ -357,6 +365,19 @@ async function project(
           item.lastUnix <= 8.64e12 &&
           item.firstUnix <= item.lastUnix,
       );
+      if (visitRows) {
+        bounds.set(key, {
+          first: item.firstUnix,
+          last: item.lastUnix,
+          minStart: Infinity,
+          maxEnd: -Infinity,
+        });
+      } else if (ingestionZones.length) {
+        // A sleep episode may start yesterday. All other types are filed by
+        // start date. The export-time statistics zone can differ after travel.
+        const stamp = key === "SleepAnalysis" ? item.lastUnix : item.firstUnix;
+        check(ingestionZones.some((fmt) => fmt.format(stamp * 1000) === day));
+      }
     }
     if (!metric) continue;
     const permitted = allowed.includes(metric);
@@ -375,6 +396,8 @@ async function project(
       item.method === "HKStatisticsCollectionQuery.cumulativeSum" &&
       !missing.includes("mergedDailyTotalUnavailable")
     ) {
+      if (!visitRows && !ingestionZones.length && numeric(item.firstUnix))
+        check(zones.get(zone)!.format(item.firstUnix * 1000) === day);
       if (permitted) pair.data.totals[metric] = { value, zone };
     } else {
       // A missing HealthKit total is a valid gap. Never promote a malformed
@@ -421,6 +444,11 @@ async function project(
     );
     const left = remaining.get(key);
     check(left);
+    const span = bounds.get(key);
+    if (span) {
+      span.minStart = Math.min(span.minStart, start);
+      span.maxEnd = Math.max(span.maxEnd, end);
+    }
     if (left === 1) remaining.delete(key);
     else remaining.set(key, left - 1);
     const identity = key + "\0" + id;
@@ -468,6 +496,8 @@ async function project(
     } else gaps.add(metric);
   });
   check(seen.size === records && remaining.size === 0);
+  for (const span of bounds.values())
+    check(span.first === span.minStart && span.last === span.maxEnd);
   pair.data.gaps = [...gaps];
   return pair;
 }
@@ -529,14 +559,7 @@ async function decode(
             bytes <= h.records * (maxLine + 1) &&
             sha256 !== emptyHash,
     );
-    if (h.timeZones !== undefined) {
-      const zones = new Map<string, Intl.DateTimeFormat>();
-      check(
-        Array.isArray(h.timeZones) &&
-          h.timeZones.every((z) => timeZone(z, zones)),
-      );
-    }
-    return project(day, allowed, summary, h.records);
+    return project(day, allowed, summary, h.records, undefined, h.timeZones);
   }
   const data = await open(before.files[1], flags);
   try {
