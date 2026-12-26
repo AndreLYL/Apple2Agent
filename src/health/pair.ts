@@ -4,6 +4,7 @@ import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { collect } from "./collect.js";
 import { archiveKeys } from "./pair-catalog.js";
 import type { Metric, Pair, State } from "./types.js";
 
@@ -313,6 +314,7 @@ async function project(
   records: unknown,
   visitRows?: (take: (row: Fields) => void) => Promise<void>,
   archiveZones?: unknown,
+  analytics?: string[],
 ): Promise<Pair> {
   check(summary.day === day);
   check(
@@ -325,6 +327,7 @@ async function project(
     data: { totals: {}, sleep: [], workouts: [], gaps: [] },
     ids: [],
   };
+  const collector = analytics ? collect(day, analytics) : undefined;
   const zones = new Map<string, Intl.DateTimeFormat>();
   if (archiveZones !== undefined)
     check(
@@ -379,6 +382,7 @@ async function project(
         check(ingestionZones.some((fmt) => fmt.format(stamp * 1000) === day));
       }
     }
+    collector?.declare(key, item);
     if (!metric) continue;
     const permitted = allowed.includes(metric);
     if (permitted && missing.length) gaps.add(metric);
@@ -417,6 +421,7 @@ async function project(
   if (!visitRows) {
     pair.data.integrity = "summary_only";
     pair.data.gaps = [...gaps];
+    if (collector) pair.observations = collector.finish(pair.data);
     return pair;
   }
   await visitRows((row) => {
@@ -462,8 +467,10 @@ async function project(
           .format((key === "SleepAnalysis" ? end : start) * 1000) === day,
       );
     const metric = selected.get(key);
+    const projected = collector?.add(key, row, hasZone ? zone : undefined);
+    if (projected || (metric && allowed.includes(metric)))
+      pair.ids.push(hash(identity));
     if (!metric || !allowed.includes(metric)) return;
-    pair.ids.push(hash(identity));
     if (metric !== "sleep" && metric !== "workouts") return;
     if (
       !hasZone ||
@@ -499,6 +506,7 @@ async function project(
   for (const span of bounds.values())
     check(span.first === span.minStart && span.last === span.maxEnd);
   pair.data.gaps = [...gaps];
+  if (collector) pair.observations = collector.finish(pair.data);
   return pair;
 }
 
@@ -507,6 +515,7 @@ async function decode(
   allowed: Metric[],
   raw: Buffer,
   before: Awaited<ReturnType<typeof inspect>>,
+  analytics?: string[],
 ): Promise<Pair> {
   const h = parse(raw),
     summary = object(h.summary);
@@ -530,6 +539,8 @@ async function decode(
       async (take) => {
         for (const row of rows) take(object(row));
       },
+      undefined,
+      analytics,
     );
     pair.data.integrity = "embedded_counts";
     return pair;
@@ -559,15 +570,29 @@ async function decode(
             bytes <= h.records * (maxLine + 1) &&
             sha256 !== emptyHash,
     );
-    return project(day, allowed, summary, h.records, undefined, h.timeZones);
+    return project(
+      day,
+      allowed,
+      summary,
+      h.records,
+      undefined,
+      h.timeZones,
+      analytics,
+    );
   }
   const data = await open(before.files[1], flags);
   try {
     const st = await data.stat({ bigint: true });
     check(revision(st) === before.detail, "changed");
     check(bytes === Number(st.size));
-    return await project(day, allowed, summary, h.records, (take) =>
-      visit(data, bytes, sha256, take),
+    return await project(
+      day,
+      allowed,
+      summary,
+      h.records,
+      (take) => visit(data, bytes, sha256, take),
+      undefined,
+      analytics,
     );
   } finally {
     await data.close();
@@ -578,6 +603,7 @@ export async function readPair(
   root: string,
   day: string,
   allowed: Metric[],
+  analytics?: string[],
 ): Promise<Pair> {
   try {
     const absolute = resolve(root);
@@ -587,7 +613,7 @@ export async function readPair(
     const head = await open(before.files[0], flags);
     try {
       const raw = await header(head, before.head);
-      const result = await decode(day, allowed, raw, before);
+      const result = await decode(day, allowed, raw, before, analytics);
       await header(head, before.head, raw);
       check(before.fingerprint === (await fingerprint(base, day)), "changed");
       return result;

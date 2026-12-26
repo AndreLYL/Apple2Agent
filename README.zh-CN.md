@@ -56,7 +56,7 @@
 | 📁 文件     | 限定目录、文本提取、条件写入、移到废纸篓                                           |
 | 💬 信息     | 读取选定会话及未读入站 SMS，经批准发送 iMessage                                    |
 
-**[健康归档](docs/health-archive.md)** 可单独启用五个只读工具，查询覆盖情况、每日指标、趋势、睡眠和训练。Mac 读取已同步的 daily-1 或 daily-2 文件。iPhone 导出 App 单独分发。运行 `apple2agent health --help` 开始。健康模块默认关闭。普通 Profile（包括 `all`）均无健康权限。向 ChatGPT 提供健康汇总需要[单独配对](docs/mobile-tunnel.md#health-archive-for-chatgpt)。
+**[健康归档](docs/health-archive.md)** 可单独启用最多十个只读工具。除覆盖情况、每日合计、趋势、睡眠和训练外，v0.7 还支持指标发现、时间序列、描述统计、时段比较和相关性分析。Mac 读取已同步的 daily-1 或 daily-2 文件。iPhone 导出 App 单独分发。运行 `apple2agent health --help` 开始。健康模块默认关闭。普通 Profile（包括 `all`）均无健康权限。向 ChatGPT 提供健康汇总需要[单独配对](docs/mobile-tunnel.md#health-archive-for-chatgpt)。
 
 各模块的验证情况和限制见[兼容性矩阵](docs/compatibility.md)。
 

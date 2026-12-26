@@ -1,3 +1,4 @@
+import type { Observation } from "./collect.js";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
@@ -10,6 +11,8 @@ import type { IndexedDay, Pair, State } from "./types.js";
 
 const schema = `
   CREATE TABLE IF NOT EXISTS days(day TEXT PRIMARY KEY, revision TEXT, state TEXT NOT NULL, data TEXT);
+  CREATE TABLE IF NOT EXISTS observations(day TEXT, metric TEXT, value TEXT NOT NULL,hours TEXT, PRIMARY KEY(day,metric)) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS by_metric ON observations(metric,day);
   CREATE TABLE IF NOT EXISTS ids(day TEXT, id BLOB, PRIMARY KEY(day,id)) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS by_sample ON ids(id,day);
   CREATE TABLE IF NOT EXISTS conflicts(a TEXT,b TEXT,PRIMARY KEY(a,b)) WITHOUT ROWID;
@@ -62,9 +65,24 @@ async function discover(root: string) {
 // Cloud clients can touch or replace a header without changing its bytes.
 // Only a fully validated day may clear a prior rejection, never metadata.
 const rejected = "rejected:*";
-const indexVersion = 2;
+const indexVersion = 4;
 
 function install(db: DatabaseSync, day: string, rev: string, pair: Pair) {
+  db.prepare("DELETE FROM observations WHERE day=?").run(day);
+  if (pair.observations) {
+    const put = db.prepare(
+      "INSERT INTO observations(day,metric,value,hours) VALUES(?,?,?,?)",
+    );
+    for (const [metric, { hours, ...value }] of Object.entries(
+      pair.observations,
+    ))
+      put.run(
+        day,
+        metric,
+        JSON.stringify(value),
+        hours ? JSON.stringify(hours) : null,
+      );
+  }
   if (pair.data.integrity === "summary_only") {
     // No samples or old projected values survive. Keep only previously known
     // opaque identity evidence so eviction cannot clear a cross-day conflict.
@@ -184,8 +202,10 @@ export async function syncArchive(
         db.prepare(`INSERT INTO days(day,state,revision) VALUES(?,?,?)
         ON CONFLICT(day) DO UPDATE SET state=excluded.state,
           revision=COALESCE(excluded.revision,days.revision),data=NULL`);
-      const mark = (day: string, state: State) =>
+      const mark = (day: string, state: State) => {
         update.run(day, state, state === "invalid" ? rejected : null);
+        db.prepare("DELETE FROM observations WHERE day=?").run(day);
+      };
       const queue = new Map<string, string>();
       let reused = 0;
       // Invalidate stale projections before the more expensive body reads.
@@ -244,7 +264,12 @@ export async function syncArchive(
         check();
         let pair: Pair;
         try {
-          pair = await readPair(grant.root, day, grant.allowed);
+          pair = await readPair(
+            grant.root,
+            day,
+            grant.allowed,
+            grant.analytics,
+          );
           if (
             pair.data.integrity === "summary_only" &&
             known.get(day)?.revision === rejected
@@ -293,12 +318,26 @@ export async function syncArchive(
   }
 }
 
-export function snapshot(dir: string, grant: Grant, from: string, to: string) {
+export function snapshot(
+  dir: string,
+  grant: Grant,
+  from: string,
+  to: string,
+  request?: { ids: string[]; hourly: boolean },
+) {
+  // A single SQLite read transaction covers both the original and extended projections.
+  const observations = new Map<string, Map<string, Observation>>();
+  if (request)
+    for (const id of request.ids) {
+      if (!grant.analytics?.includes(id)) unavailable();
+      observations.set(id, new Map());
+    }
   const path = indexPath(dir, grant);
   const days: IndexedDay[] = [];
   const available = sourceReady(grant);
   const empty = {
     days,
+    observations,
     meta: {
       source_available: available,
       state: available ? "not_indexed" : "unavailable",
@@ -348,10 +387,23 @@ export function snapshot(dir: string, grant: Grant, from: string, to: string) {
         );
       }
     }
+    if (visible && request?.ids.length) {
+      const placeholders = request.ids.map(() => "?").join(",");
+      const select =
+        db.prepare(`SELECT o.day, o.metric, o.value ${request.hourly ? ",o.hours" : ""}
+         FROM observations o JOIN coverage c ON o.day=c.day
+         WHERE c.state IN ('verified','summary_only') AND o.day BETWEEN ? AND ?
+         AND o.metric IN (${placeholders})`);
+      for (const r of select.iterate(from, to, ...request.ids)) {
+        const row: Observation = JSON.parse(String(r.value));
+        if (request.hourly && r.hours) row.hours = JSON.parse(String(r.hours));
+        observations.get(String(r.metric))!.set(String(r.day), row);
+      }
+    }
     db.exec("COMMIT");
     current(dir, grant);
     if (!sourceReady(grant)) unavailable();
-    return { days, meta };
+    return { days, meta, observations };
   } finally {
     db.close();
   }

@@ -41,6 +41,7 @@ export interface IndexedDay {
   data?: Projection; // verified pairs or eligible activity summaries
 }
 export interface Pair {
+  observations?: Record<string, import("./collect.js").Observation>;
   data: Projection;
   ids: string[]; // opaque SHA-256 of metric + UUID for authorized metrics only
 }

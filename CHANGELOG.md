@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0 — Unreleased
+
+- Add five opt-in read-only [Health Archive analytics tools](docs/health-archive.md) alongside the existing five. Discover granted metrics, query hourly and calendar series, compute daily-value statistics, compare periods and check lagged Pearson correlations.
+- Check units and child series, keep summary-only activity separate and withhold ambiguous sums. Old grants retain their original scope. Upgrade and run `apple2agent health sync` to rebuild the local index.
+
 ## 0.6.0 — 2026-12-26
 
 - Read [Health Archive](docs/health-archive.md) daily-1 and daily-2 files through an opt-in local CLI and separate read-only MCP server. Query coverage, daily summaries, activity trends, sleep and workouts. Distinguish standalone activity summaries from verified pairs, quarantine mismatches and reconcile overlapping sleep sources. Ordinary Drive grants and watches exclude protected health folders.
