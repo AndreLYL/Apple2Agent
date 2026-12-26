@@ -8,6 +8,14 @@ Optional remote: remote client ↔ OpenAI Secure MCP Tunnel ↔ your Mac's tunne
 
 The server returns requested content to the agent client. That client and its model/service may process it remotely. Local hosting does not guarantee that retrieved content stays on the Mac. Apple and mail-provider protocols also contact their respective servers.
 
+## Optional Health Archive
+
+[Health Archive](health-archive.md) requires a separate local metric grant. Its private SQLite index holds selected derived data and hashed sample references. Integrity checks stream complete mixed files on the Mac. Only the dedicated stdio command with explicit MCP permission returns selected summaries and coverage. Any client you connect can request those metrics for multiple dates and may send them to an external model.
+
+For [ChatGPT access](mobile-tunnel.md#health-archive-for-chatgpt), pair a separate private tunnel with `apple2agent health serve` only after enabling `--allow-mcp` for the intended metrics. The regular server profiles and connector exclude Health. The tunnel sends query results to ChatGPT in the cloud. Dates, missing days, sleep stages, activity totals and workout summaries can reveal sensitive patterns. Keep the audience private. The tools provide no raw file or SQL access and cannot change the local grant.
+
+To remove remote access, disconnect the Health app in ChatGPT, stop the dedicated tunnel runtime and revoke its key. To remove the underlying Health grant, run `apple2agent health disable` under the same Mac user and data directory used to enable it. This removes that grant’s index. Custom archive paths stay excluded from Drive to protect remaining originals. Revocation cannot recall results that a client has already received.
+
 ## Credentials and private state
 
 Default private directory: `~/Library/Application Support/Apple2Agent`. `APPLE2AGENT_DATA_DIR` can select a separate directory; never point it inside a public checkout.

@@ -1,13 +1,10 @@
 import { toolDescription } from "../core/tool-descriptions.js";
 import { z } from "zod";
-import { resolve, extname, join } from "node:path";
+import { extname, join } from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
-import {
-  authorize,
-  requireGrant,
-  type AccessContext,
-} from "../core/context.js";
+import { authorize, type AccessContext } from "../core/context.js";
+import { requireDriveRoot, visibleDriveRoots } from "../health/drive-guard.js";
 import type { Config } from "../core/config.js";
 import type { NativeBridge } from "../core/native.js";
 import { References, hash } from "../core/references.js";
@@ -143,14 +140,15 @@ export class DriveModule implements Module {
   }
   async status(ctx: AccessContext) {
     authorize(ctx, this.config, "drive:read");
+    const roots = visibleDriveRoots(ctx, this.directory);
     return {
-      status: ctx.grants?.drive_roots?.length ? "configured" : "not_configured",
-      root_count: ctx.grants?.drive_roots?.length ?? 0,
+      status: roots.length ? "configured" : "not_configured",
+      root_count: roots.length,
     };
   }
   private root(ctx: AccessContext, token: string) {
     const root = this.refs.decode<{ path: string }>("drive-root", token).path;
-    requireGrant(ctx, "drive_roots", root);
+    requireDriveRoot(ctx, this.directory, root);
     return root;
   }
   private async extract(ctx: AccessContext, a: any) {
@@ -279,7 +277,7 @@ export class DriveModule implements Module {
     authorize(ctx, this.config, cap);
     if (op === "roots")
       return {
-        roots: (ctx.grants?.drive_roots ?? []).map((p) => ({
+        roots: visibleDriveRoots(ctx, this.directory).map((p) => ({
           root_id: this.refs.encode("drive-root", { path: p }),
           name: p.split("/").at(-1),
         })),
