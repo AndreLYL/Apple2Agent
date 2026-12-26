@@ -11,7 +11,7 @@ A local MCP server for macOS. Your agent only sees the resources you pick, and o
 ![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
 ![Node.js 24+](https://img.shields.io/badge/node-%3E%3D24-339933.svg)
 ![MCP server](https://img.shields.io/badge/MCP-server-6e56cf.svg)
-[![Release 0.6.0](https://img.shields.io/badge/release-v0.6.0-blue.svg)](https://github.com/AndreLYL/Apple2Agent/releases/tag/v0.6.0)
+[![Release 0.7.0](https://img.shields.io/badge/release-v0.7.0-blue.svg)](https://github.com/AndreLYL/Apple2Agent/releases/tag/v0.7.0)
 
 [中文](README.zh-CN.md) · [Quick start](#quick-start) · [How approval works](#how-sending-is-approved) · [Compatibility](docs/compatibility.md) · [Privacy](docs/permissions-and-privacy.md)
 

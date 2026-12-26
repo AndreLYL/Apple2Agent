@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 — Unreleased
+## 0.7.0 — 2026-12-26
 
 - Add five opt-in read-only [Health Archive analytics tools](docs/health-archive.md) alongside the existing five. Discover granted metrics, query hourly and calendar series, compute daily-value statistics, compare periods and check lagged Pearson correlations.
 - Check units and child series, keep summary-only activity separate and withhold ambiguous sums. Old grants retain their original scope. Upgrade and run `apple2agent health sync` to rebuild the local index.
