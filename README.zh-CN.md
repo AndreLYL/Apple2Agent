@@ -13,7 +13,7 @@
 ![MCP server](https://img.shields.io/badge/MCP-server-6e56cf.svg)
 [![Release 0.7.0](https://img.shields.io/badge/release-v0.7.0-blue.svg)](https://github.com/AndreLYL/Apple2Agent/releases/tag/v0.7.0)
 
-[English](README.md) · [快速开始](#快速开始) · [发送审批流程](#邮件发送如何审批) · [兼容性](docs/compatibility.md) · [隐私说明](docs/permissions-and-privacy.md) · [微信群](#交流与反馈)
+[English](README.md) · [快速开始](#快速开始) · [发送审批流程](#邮件发送如何审批) · [兼容性](docs/compatibility.md) · [隐私说明](docs/permissions-and-privacy.md) · [微信交流群二维码](#交流与反馈)
 
 **[加入「健康归档」iPhone 公开外测 ↗](https://testflight.apple.com/join/ek1mgXjP)** · [扫码安装并接入 Health MCP](#health-mcp)
 
@@ -301,7 +301,9 @@ sequenceDiagram
 
 ## 交流与反馈
 
-用微信扫码加入 **AI Native 交流群**，交流 Apple2Agent 和健康归档的用法。请在 **2027 年 1 月 5 日前** 使用此群码。反馈问题时请勿发送个人健康文件或含隐私的截图。
+欢迎加入 **AI Native 交流群**，聊聊 Apple2Agent 的配置、健康归档与 Health MCP 的用法，以及 Mac 自动化。请勿在群内发送个人健康文件或含隐私的截图。
+
+请在 **2027 年 1 月 5 日前** 用微信扫码入群。如果你在阅读旧版文档，可以[查看主干上的最新群码](https://github.com/AndreLYL/Apple2Agent/blob/main/docs/assets/ai-native-wechat.jpg)。
 
 <a href="docs/assets/ai-native-wechat.jpg"><img src="docs/assets/ai-native-wechat.jpg" alt="AI Native 交流群微信二维码" width="280"></a>
 

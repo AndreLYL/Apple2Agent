@@ -13,7 +13,7 @@ A local MCP server for macOS. Your agent only sees the resources you pick, and o
 ![MCP server](https://img.shields.io/badge/MCP-server-6e56cf.svg)
 [![Release 0.7.0](https://img.shields.io/badge/release-v0.7.0-blue.svg)](https://github.com/AndreLYL/Apple2Agent/releases/tag/v0.7.0)
 
-[中文](README.zh-CN.md) · [Quick start](#quick-start) · [How approval works](#how-sending-is-approved) · [Compatibility](docs/compatibility.md) · [Privacy](docs/permissions-and-privacy.md) · [WeChat](#community)
+[中文](README.zh-CN.md) · [Quick start](#quick-start) · [How approval works](#how-sending-is-approved) · [Compatibility](docs/compatibility.md) · [Privacy](docs/permissions-and-privacy.md) · [WeChat group QR code](#community)
 
 **[Join the Health Archive iPhone beta on TestFlight ↗](https://testflight.apple.com/join/ek1mgXjP)** · [Scan to install and connect Health MCP](#health-mcp)
 
@@ -302,7 +302,9 @@ For Health, explicitly grant selected metrics with `--allow-mcp` and pair a [ded
 
 ## Community
 
-Scan in WeChat to join **AI Native 交流群**, a Chinese-language group for discussing Apple2Agent and Health Archive. Use this code **before January 5, 2027**. Keep personal health files and screenshots containing private information out of the chat.
+Join **AI Native 交流群** on WeChat to discuss Apple2Agent setup, using Health Archive with Health MCP, and Mac automation in Chinese. Please keep personal health files and screenshots containing private information out of the chat.
+
+Scan this code **before January 5, 2027**. If you’re reading an older release, [check the latest QR code on the main branch](https://github.com/AndreLYL/Apple2Agent/blob/main/docs/assets/ai-native-wechat.jpg).
 
 <a href="docs/assets/ai-native-wechat.jpg"><img src="docs/assets/ai-native-wechat.jpg" alt="WeChat invitation to the AI Native community" width="280"></a>
 
