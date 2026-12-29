@@ -1,5 +1,7 @@
 # Health Archive · 健康归档
 
+**[Install 健康归档 on iPhone via TestFlight](https://testflight.apple.com/join/ek1mgXjP)** · [Connect Health MCP](../README.md#health-mcp) · [扫码安装与中文接入指南](../README.zh-CN.md#health-mcp)
+
 Apple2Agent can index an existing `health-archive/daily-2` archive and earlier `daily-1` documents on a Mac. Run `apple2agent health --help` after building. This feature is off by default and independent of Mail, Calendar, the regular profiles and the standard remote connector. It works with the local CLI alone. Adding `--allow-mcp` explicitly permits a separate stdio client to receive the selected summaries and coverage. For [ChatGPT access](mobile-tunnel.md#health-archive-for-chatgpt), explicitly pair a dedicated private tunnel. ChatGPT receives requested health summaries in the cloud. Keep the private index on the Mac.
 
 ## v0.7 分析工具
@@ -49,7 +51,9 @@ Update and restart regular Drive clients and watchers, too. Even with Health dis
 
 ## 第一次使用
 
-准备好已经同步到 Mac 的「健康归档」文件。只使用健康功能时，可以跳过 Apple 账号及其他模块配置。本文使用安装后的 `apple2agent`，在源码目录完成 `npm run build` 后也可以换成 `node dist/cli.js`。
+在 iPhone 上通过 [TestFlight 安装「健康归档」](https://testflight.apple.com/join/ek1mgXjP)，选择要读取的项目并开启 iCloud 自动导出。使用同一 Apple 账户的 Mac 在 Finder 里打开「iCloud 云盘 → 健康归档」，确认所需日期的摘要和明细已下载。iPhone 的读取权限和 Mac 的 AI 查询权限分开设置。
+
+只使用健康功能时，可以跳过 Apple2Agent 的 `setup` 及其他模块配置。本文使用安装后的 `apple2agent`，在源码目录完成 `npm run build` 后也可以换成 `node dist/cli.js`。
 
 先在 Mac 终端选定允许分析的指标。以下示例只启用步数和睡眠。
 

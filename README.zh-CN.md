@@ -13,7 +13,9 @@
 ![MCP server](https://img.shields.io/badge/MCP-server-6e56cf.svg)
 [![Release 0.7.0](https://img.shields.io/badge/release-v0.7.0-blue.svg)](https://github.com/AndreLYL/Apple2Agent/releases/tag/v0.7.0)
 
-[English](README.md) · [快速开始](#快速开始) · [发送审批流程](#邮件发送如何审批) · [兼容性](docs/compatibility.md) · [隐私说明](docs/permissions-and-privacy.md)
+[English](README.md) · [快速开始](#快速开始) · [发送审批流程](#邮件发送如何审批) · [兼容性](docs/compatibility.md) · [隐私说明](docs/permissions-and-privacy.md) · [微信群](#交流与反馈)
+
+**[加入「健康归档」iPhone 公开外测 ↗](https://testflight.apple.com/join/ek1mgXjP)** · [扫码安装并接入 Health MCP](#health-mcp)
 
 <img src="docs/assets/hero.zh-CN.png" alt="示意图：Agent 通过 Apple2Agent 查看今日日程、总结邮件并保存草稿、创建提醒、查询近期生日、查找旅行笔记和文件" width="100%">
 
@@ -56,7 +58,7 @@
 | 📁 文件     | 限定目录、文本提取、条件写入、移到废纸篓                                           |
 | 💬 信息     | 读取选定会话及未读入站 SMS，经批准发送 iMessage                                    |
 
-**[健康归档](docs/health-archive.md)** 可单独启用最多十个只读工具。除覆盖情况、每日合计、趋势、睡眠和训练外，v0.7 还支持指标发现、时间序列、描述统计、时段比较和相关性分析。Mac 读取已同步的 daily-1 或 daily-2 文件。iPhone 导出 App 单独分发。运行 `apple2agent health --help` 开始。健康模块默认关闭。普通 Profile（包括 `all`）均无健康权限。向 ChatGPT 提供健康汇总需要[单独配对](docs/mobile-tunnel.md#health-archive-for-chatgpt)。
+**[Health MCP](#health-mcp)** 单独授权后，Agent 可以通过最多 10 个只读工具查询步数、睡眠、心率和训练汇总，比较不同时段，分析指标间的相关性。普通 Profile（包括 `all`）均不含健康权限。
 
 各模块的验证情况和限制见[兼容性矩阵](docs/compatibility.md)。
 
@@ -187,6 +189,54 @@ args = ["serve", "--profile", "readonly"]
 
 重启客户端，然后试一句：_“列出我的日历。”_
 
+## Health MCP
+
+> 比较最近 7 个完整日和前 7 天的日均步数。每段有几天数据可用？缺失的日期不要算成零。
+
+**「健康归档」可以独立使用。** iPhone 把你选定的 Apple 健康记录按天导出到个人 iCloud 云盘，Mac 关机时也能继续归档。想用 AI 分析时，再让 Mac 上的 Apple2Agent 校验文件、建立本地索引，把授权范围内的汇总和数据覆盖情况提供给 Agent。
+
+### 1. 在 iPhone 上开启归档
+
+用 iOS 18 或更高版本的 iPhone 扫码，或[在 TestFlight 中安装「健康归档」](https://testflight.apple.com/join/ek1mgXjP)。
+
+<a href="https://testflight.apple.com/join/ek1mgXjP"><img src="docs/assets/health-testflight.png" alt="用 iPhone 扫码加入健康归档 TestFlight 外测" width="164"></a>
+
+打开「选择健康数据」，先勾选步数、睡眠和心率。确认归档范围后，点「授权并开启 iCloud 自动导出」，在系统弹窗中允许读取。打开「文件」→「iCloud 云盘」→「健康归档」，按年月查看每天的 `.json` 摘要和 `.samples.jsonl` 明细。**导出文件为明文，请勿共享归档目录。**
+
+### 2. 在 Mac 上选择 AI 能查询的指标
+
+两台设备使用同一 Apple 账户并开启 iCloud 云盘。只用健康功能时，完成[手动安装](#手动安装)的前两步即可，跳过 `setup`。等文件下载到 Mac 后，运行下列命令。示例只开放三项指标，再次运行 `enable` 会替换原授权。
+
+```sh
+~/.local/bin/apple2agent health enable --metrics steps,sleep,heart_rate --allow-mcp
+~/.local/bin/apple2agent health sync
+~/.local/bin/apple2agent health status
+~/.local/bin/apple2agent health metrics
+```
+
+先用 `status` 确认 `index.state` 为 `scanned`，再用 `metrics` 查看各指标的有效天数 `valid_days`。扫描结束不代表每天都有记录。若文件还带有云朵图标，在 Finder 中下载后重新运行 `health sync`。
+
+### 3. 连接 AI 客户端
+
+在支持 stdio 的客户端中添加独立服务 `apple2agent-health`。用 `echo "$HOME/.local/bin/apple2agent"` 的输出替换下方的 `command`，已有其他服务时只添加这个条目。
+
+```json
+{
+  "mcpServers": {
+    "apple2agent-health": {
+      "command": "/absolute/path/to/apple2agent",
+      "args": ["health", "serve"]
+    }
+  }
+}
+```
+
+重新连接客户端，让它先调用 `health_status`，再用 `health_trends` 比较两段步数（`period_days` 和 `baseline_days` 都设为 `7`）。也可以让它用 `health_timeseries` 查看近 30 天的心率日均值。服务运行期间每 15 分钟复查一次本机文件。
+
+Health MCP 不返回原始文件或精确轨迹。云端模型会收到查询结果。用 `~/.local/bin/apple2agent health disable` 可撤销授权并删除本地索引，iCloud 文件会保留。
+
+[指标目录、统计口径与使用限制](docs/health-archive.md) · [单独连接 ChatGPT](docs/mobile-tunnel.md#health-archive-for-chatgpt) · [App 隐私政策](https://andrelyl.github.io/health-archive/privacy.html)
+
 ## Profile
 
 Profile 决定 Agent 能看到哪些工具；你勾选的资源范围在此基础上继续生效。
@@ -236,8 +286,8 @@ sequenceDiagram
 
 ## 已知限制
 
-- 仅支持 macOS。已在 Apple Silicon 上测试；最低 macOS 版本和 Intel 兼容性尚未确认。
-- 暂无预编译或经过公证的安装包，需要从源码安装。
+- MCP 服务仅支持 macOS，已在 Apple Silicon 上测试。最低 macOS 版本和 Intel 兼容性尚未确认。
+- Mac 端需要从源码安装。iPhone 上的「健康归档」通过 TestFlight 单独分发。
 - 审批需要在终端运行 `apple2agent review` 打开原生窗口；尚不支持仅在手机上审批。
 - 独立 IMAP/SMTP 适配器需要 App 专用密码，暂不支持只能用 OAuth 登录的邮箱。
 
@@ -248,6 +298,12 @@ sequenceDiagram
 - [权限与隐私](docs/permissions-and-privacy.md)
 - [故障排查](docs/troubleshooting.md)
 - [进阶使用](docs/advanced-usage.zh-CN.md)
+
+## 交流与反馈
+
+用微信扫码加入 **AI Native 交流群**，交流 Apple2Agent 和健康归档的用法。请在 **2027 年 1 月 5 日前** 使用此群码。反馈问题时请勿发送个人健康文件或含隐私的截图。
+
+<a href="docs/assets/ai-native-wechat.jpg"><img src="docs/assets/ai-native-wechat.jpg" alt="AI Native 交流群微信二维码" width="280"></a>
 
 ## 参与贡献
 
