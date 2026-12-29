@@ -1,4 +1,5 @@
 // Export real MCP discovery against an isolated, credential-free test configuration.
+import { VERSION } from "../src/core/version.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { randomUUID, randomBytes } from "node:crypto";
@@ -59,10 +60,10 @@ try {
   const result = await client.listTools();
   await mkdir("work", { recursive: true, mode: 0o700 });
   await writeFile(
-    "work/v05-mcp-contracts.json",
+    "work/v06-mcp-contracts.json",
     JSON.stringify(
       {
-        version: "0.5.0-dev.2",
+        version: VERSION,
         profile: "all",
         configuration:
           "all modules enabled in an isolated fixture; no real resources",
@@ -76,7 +77,7 @@ try {
   console.log(
     JSON.stringify({
       tools: result.tools.length,
-      export: "work/v05-mcp-contracts.json",
+      export: "work/v06-mcp-contracts.json",
       real_resources_accessed: false,
     }),
   );

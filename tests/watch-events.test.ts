@@ -119,6 +119,7 @@ test(
       f.refs,
       new ProcessNativeBridge(),
       {} as any,
+      dir,
     );
     const h = make(join(dir, "events.sqlite"), adapter);
     t.after(() => h.svc.close());
@@ -269,7 +270,7 @@ test("one MailHub inbox contract handles three accounts, sender filtering, re-en
   };
   const h = make(
     join(dir, "events.sqlite"),
-    new AppleWatchSources(app, {} as any, {} as any, hub as any),
+    new AppleWatchSources(app, {} as any, {} as any, hub as any, dir),
   );
   t.after(() => h.svc.close());
   const ids = [];
@@ -377,7 +378,7 @@ test("notes coalesce edits, revoke a moved or locked note, and suppress baseline
   };
   const h = make(
     join(dir, "events.sqlite"),
-    new AppleWatchSources(app, f.refs, {} as any, {} as any),
+    new AppleWatchSources(app, f.refs, {} as any, {} as any, dir),
   );
   t.after(() => h.svc.close());
   const w = await h.watch({ source: "notes", label: "Notes", folder_id: fld });
@@ -519,7 +520,7 @@ test("birthdays use the watch time zone, suppress duplicates, and revalidate a c
   };
   const h = make(
     join(dir, "events.sqlite"),
-    new AppleWatchSources(app, f.refs, {} as any, {} as any),
+    new AppleWatchSources(app, f.refs, {} as any, {} as any, dir),
   );
   t.after(() => h.svc.close());
   h.setTime("2026-12-30T23:59:00Z");

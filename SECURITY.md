@@ -1,6 +1,6 @@
 # Security
 
-This alpha handles private personal data. Use explicit resource grants and start with a read-only profile. It is not a multi-tenant hosted service.
+Apple2Agent handles private personal data. Use explicit resource grants and start with a read-only profile. It is not a multi-tenant hosted service.
 
 ## Reporting
 

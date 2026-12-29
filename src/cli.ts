@@ -52,6 +52,10 @@ async function runHelper(args: string[]) {
 }
 async function main() {
   const command = process.argv[2] ?? "serve";
+  if (command === "health") {
+    const { healthCommand } = await import("./health/cli.js");
+    return healthCommand(directory, process.argv.slice(3));
+  }
   const profileAt = process.argv.indexOf("--profile");
   const profile = z
     .enum(["legacy", "calendar", "all", "readonly"])
@@ -73,7 +77,7 @@ async function main() {
   }
   if (command === "--help") {
     console.log(
-      "Apple2Agent\n  serve [--profile legacy|calendar|all|readonly] [--watch-client CLIENT]\n  events-configure HOST [HOST ...] | --off\n  events-run [--profile readonly]\n  events-status\n  events-watch preview|add JSON | edit WATCH_ID JSON | grant|revoke WATCH_ID CLIENT | list | pause|resume|remove WATCH_ID\n  setup\n  configure MODULE\n  module-status MODULE [--profile all]\n  review ACTION_ID\n  link-mail-provider\n  maintenance\n  connector-configure\n  connector-connect\n  connector-status\n  configure-mail ADDRESS\n  doctor\n  select-calendar\n  calendar-access [selected|all-writable]\n  sms-read-access [selected|all-sms]\n  tool NAME JSON [--profile PROFILE]\n\nSecrets are entered only in the native setup window.",
+      "Apple2Agent\n  health --help (separate local-only opt-in)\n  serve [--profile legacy|calendar|all|readonly] [--watch-client CLIENT]\n  events-configure HOST [HOST ...] | --off\n  events-run [--profile readonly]\n  events-status\n  events-watch preview|add JSON | edit WATCH_ID JSON | grant|revoke WATCH_ID CLIENT | list | pause|resume|remove WATCH_ID\n  setup\n  configure MODULE\n  module-status MODULE [--profile all]\n  review ACTION_ID\n  link-mail-provider\n  maintenance\n  connector-configure\n  connector-connect\n  connector-status\n  configure-mail ADDRESS\n  doctor\n  select-calendar\n  calendar-access [selected|all-writable]\n  sms-read-access [selected|all-sms]\n  tool NAME JSON [--profile PROFILE]\n\nSecrets are entered only in the native setup window.",
     );
     return;
   }

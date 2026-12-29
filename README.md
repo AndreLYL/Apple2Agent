@@ -4,16 +4,18 @@
 
 **Let AI agents work with your Apple Calendar, Mail, Reminders, Contacts, Notes and files — without handing them the keys.**
 
-A local MCP server for macOS. Your agent only sees the resources you pick, and nothing gets sent until you approve it on your Mac.
+A local MCP server for macOS. Your agent only sees the resources you pick, and outgoing mail requires your approval on the Mac.
 
 [![macOS build and tests](https://github.com/AndreLYL/Apple2Agent/actions/workflows/ci.yml/badge.svg)](https://github.com/AndreLYL/Apple2Agent/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 ![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
 ![Node.js 24+](https://img.shields.io/badge/node-%3E%3D24-339933.svg)
 ![MCP server](https://img.shields.io/badge/MCP-server-6e56cf.svg)
-[![Release 0.5.0](https://img.shields.io/badge/release-v0.5.0-blue.svg)](https://github.com/AndreLYL/Apple2Agent/releases/tag/v0.5.0)
+[![Release 0.7.0](https://img.shields.io/badge/release-v0.7.0-blue.svg)](https://github.com/AndreLYL/Apple2Agent/releases/tag/v0.7.0)
 
-[中文](README.zh-CN.md) · [Quick start](#quick-start) · [How approval works](#how-sending-is-approved) · [Compatibility](docs/compatibility.md) · [Privacy](docs/permissions-and-privacy.md) · [WeChat group QR code](https://github.com/AndreLYL/wechat2dot/blob/main/docs/COMMUNITY.md)
+[中文](README.zh-CN.md) · [Quick start](#quick-start) · [How approval works](#how-sending-is-approved) · [Compatibility](docs/compatibility.md) · [Privacy](docs/permissions-and-privacy.md) · [WeChat group QR code](#community)
+
+**[Join the Health Archive iPhone beta on TestFlight ↗](https://testflight.apple.com/join/ek1mgXjP)** · [Scan to install and connect Health MCP](#health-mcp)
 
 <img src="docs/assets/hero.png" alt="Illustration: an agent uses Apple2Agent to check today's calendar, summarize email and save a draft, create reminders, list upcoming birthdays, and find trip notes and files" width="100%">
 
@@ -55,6 +57,8 @@ Giving an agent your inbox and calendar is useful right up until it emails the w
 | 📝 Notes     | Read, create, append, move, delete with backups                                                            |
 | 📁 Files     | Scoped folders, text extraction, conditional writes, trash                                                 |
 | 💬 Messages  | Read selected chats and incoming unread SMS, approved iMessage sending                                     |
+
+**[Health MCP](#health-mcp)** provides up to ten read-only tools to explore activity, sleep, heart rate and workouts, compare periods and measure correlations. Health requires a separate grant. Regular profiles, including `all`, exclude Health.
 
 See the [compatibility matrix](docs/compatibility.md) for per-module verification and limits.
 
@@ -185,6 +189,54 @@ args = ["serve", "--profile", "readonly"]
 
 Restart the client, then try: _"List my calendars."_
 
+## Health MCP
+
+> How did my average daily steps over the last seven complete days compare with the previous seven? Report how many days had data in each period and exclude missing days from the averages.
+
+**Health Archive (健康归档) works on its own.** Your iPhone exports selected Apple Health records to your personal iCloud Drive each day, even while your Mac is off. To ask an AI about those records, use Apple2Agent on your Mac to verify the downloaded files, build a local index and share the summaries and coverage you authorize.
+
+### 1. Start an archive on iPhone
+
+Scan with an iPhone running iOS 18 or later, or [install Health Archive via TestFlight](https://testflight.apple.com/join/ek1mgXjP). The app is in Simplified Chinese.
+
+<a href="https://testflight.apple.com/join/ek1mgXjP"><img src="docs/assets/health-testflight.png" alt="Scan on iPhone to join the Health Archive TestFlight beta" width="164"></a>
+
+Tap **选择健康数据** and select steps (步数), sleep (睡眠) and heart rate (心率). Confirm the selection, tap **授权并开启 iCloud 自动导出** and allow read access in Apple Health. In **Files → iCloud Drive → 健康归档**, look under the year and month for a daily `.json` summary and `.samples.jsonl` details. **These files contain plain text. Keep the folder private.**
+
+### 2. Choose what your agent can query on Mac
+
+Enable iCloud Drive on both devices with the same Apple Account. Follow steps 1–2 of the [manual installation](#or-install-manually). You can skip `setup` for Health alone. Once the files download to your Mac, run these commands to grant access to three metrics. Running `enable` again replaces the previous grant.
+
+```sh
+~/.local/bin/apple2agent health enable --metrics steps,sleep,heart_rate --allow-mcp
+~/.local/bin/apple2agent health sync
+~/.local/bin/apple2agent health status
+~/.local/bin/apple2agent health metrics
+```
+
+In the `status` output, check that `index.state` is `scanned`. Then look at `valid_days` for each metric in the `metrics` output. A completed scan can still have gaps. If files are cloud-only, download them in Finder and run `health sync` again.
+
+### 3. Connect your AI client
+
+Add a separate stdio server named `apple2agent-health`. Replace `command` with the output of `echo "$HOME/.local/bin/apple2agent"`. If you already have other servers, add just the new entry.
+
+```json
+{
+  "mcpServers": {
+    "apple2agent-health": {
+      "command": "/absolute/path/to/apple2agent",
+      "args": ["health", "serve"]
+    }
+  }
+}
+```
+
+Reconnect the client. Ask it to call `health_status`, then compare steps with `health_trends`, setting both `period_days` and `baseline_days` to `7`. You can also use `health_timeseries` to explore your daily mean heart rate over the last 30 days. The running server rechecks local files every 15 minutes.
+
+Health MCP keeps raw files and precise routes out of tool responses. Cloud models receive the results you request. Run `~/.local/bin/apple2agent health disable` to revoke access and remove the local index. Your iCloud files stay in place.
+
+[Metrics, calculations and limits](docs/health-archive.md) · [Connect ChatGPT separately](docs/mobile-tunnel.md#health-archive-for-chatgpt) · [App privacy policy](https://andrelyl.github.io/health-archive/privacy.html)
+
 ## Profiles
 
 A profile limits which tools the agent can see. Your resource selections still apply on top of it.
@@ -193,7 +245,7 @@ A profile limits which tools the agent can see. Your resource selections still a
 | ---------- | --------------------------- | ---------------------------------------------------------------------------- |
 | `readonly` | 45                          | First run and everyday lookups. No writes of any kind.                       |
 | `calendar` | 9                           | Scheduling assistants. Includes calendar writes to calendars you authorized. |
-| `all`      | 92                          | Full access to every module you enabled.                                     |
+| `all`      | 92                          | All granted capabilities in the regular server, excluding Health.             |
 
 Fewer enabled modules means fewer tools. Smaller tool lists also help the model pick the right tool.
 
@@ -230,10 +282,12 @@ Details: [data flow and permissions](docs/permissions-and-privacy.md).
 
 You can expose your local server to ChatGPT through your own [OpenAI Secure MCP Tunnel](docs/mobile-tunnel.md). Your Mac has to be online, and final send approval still happens on the Mac.
 
+For Health, explicitly grant selected metrics with `--allow-mcp` and pair a [dedicated private tunnel](docs/mobile-tunnel.md#health-archive-for-chatgpt) with `apple2agent health serve`. Queries send the requested summaries and coverage to ChatGPT in the cloud. Verify a read from the intended ChatGPT account before relying on the connection.
+
 ## Known limitations
 
-- macOS only. Tested on Apple Silicon; the minimum macOS version and Intel support aren't established yet.
-- No prebuilt or notarized binary yet. You install from source.
+- The MCP server runs on macOS. It has been tested on Apple Silicon. The minimum macOS version and Intel support aren't established yet.
+- Build the Mac server from source. The iPhone app is available separately via TestFlight.
 - Approval happens in a terminal-launched native window (`apple2agent review`). Mobile-only approval isn't implemented.
 - The native setup and approval windows are currently in Simplified Chinese.
 - The independent IMAP/SMTP adapter needs an app password. OAuth-only mail providers aren't supported yet.
@@ -246,9 +300,15 @@ You can expose your local server to ChatGPT through your own [OpenAI Secure MCP 
 - [Troubleshooting](docs/troubleshooting.md)
 - [Advanced usage (Chinese)](docs/advanced-usage.zh-CN.md)
 
-## Contributing
+## Community
 
-Join the [AI Native WeChat group](https://github.com/AndreLYL/wechat2dot/blob/main/docs/COMMUNITY.md) to discuss Apple2Agent setup, MCP integrations and automations on your Mac. The invitation page shows the current QR code and expiration date.
+Join **AI Native 交流群** on WeChat to discuss Apple2Agent setup, using Health Archive with Health MCP, and Mac automation in Chinese. Please keep personal health files and screenshots containing private information out of the chat.
+
+Scan this code **before January 5, 2027**. If you’re reading an older release, [check the latest QR code on the main branch](https://github.com/AndreLYL/Apple2Agent/blob/main/docs/assets/ai-native-wechat.jpg).
+
+<a href="docs/assets/ai-native-wechat.jpg"><img src="docs/assets/ai-native-wechat.jpg" alt="WeChat invitation to the AI Native community" width="280"></a>
+
+## Contributing
 
 Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development checks (`npm run typecheck`, `npm test`, `npm run check:privacy`) and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 

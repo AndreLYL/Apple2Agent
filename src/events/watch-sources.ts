@@ -5,6 +5,7 @@ import type { Application } from "../app.js";
 import type { References } from "../core/references.js";
 import type { NativeBridge } from "../core/native.js";
 import { requireGrant } from "../core/context.js";
+import { requireDriveRoot } from "../health/drive-guard.js";
 import type { MailHub } from "../modules/mail-hub.js";
 import {
   matchesFile,
@@ -23,6 +24,7 @@ export class AppleWatchSources implements WatchAdapter {
     private refs: References,
     private native: NativeBridge,
     private mail: MailHub,
+    private directory: string,
   ) {}
   supports(source: WatchSpec["source"]) {
     return (
@@ -78,7 +80,7 @@ export class AppleWatchSources implements WatchAdapter {
       "drive-root",
       w.root_id,
     ).path;
-    requireGrant(this.app.context(signal), "drive_roots", root);
+    requireDriveRoot(this.app.context(signal), this.directory, root);
     return root;
   }
   wake(w: WatchSpec, signal: AbortSignal, notify: () => void) {

@@ -38,6 +38,7 @@ const adapter = new AppleWatchSources(
   f.refs,
   new ProcessNativeBridge(),
   {} as any,
+  temp,
 );
 const signal = new AbortController().signal;
 const accepted = new Map<string, number>();

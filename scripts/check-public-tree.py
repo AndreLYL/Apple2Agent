@@ -25,8 +25,10 @@ allowed_domains = {"example.com", "example.org", "example.net", "users.noreply.g
 blocked_parts = {"node_modules", "dist", "bin", "work", "outputs", "backups", "connector", ".ssh"}
 blocked_suffixes = {".sqlite", ".sqlite3", ".db", ".pem", ".p12", ".pfx", ".key", ".log", ".zip", ".png", ".jpg"}
 blocked_names = {"config.json", "connector.json", "runtime-key", ".env", ".DS_Store"}
-# Manually reviewed synthetic images; any content change requires a new review and hash.
+# Manually reviewed public images. Any content change requires a new review and hash.
 reviewed_binaries = {
+    "docs/assets/ai-native-wechat.jpg": "5e38a2732c507d337398dd0298f46095816b439453db40fb14ef6db52ecfd4f5",
+    "docs/assets/health-testflight.png": "6c6dfd5973c6485cf237f1c54ec8a8171e40b043c3f347fb1165def06b1a579c",
     "docs/assets/hero.png": "a483d8361bb1948dc60a649614a669b4a2499cc0c8caf191309aff033b934b1c",
     "docs/assets/hero.zh-CN.png": "7e68c24676a0bb390bba05ba94f30aecc9ee475a52e1c06978b23e6468230a59",
 }
@@ -42,6 +44,10 @@ for name in sorted(set(filter(None, names))):
         continue
     rel = Path(name)
     if reviewed_binaries.get(name) == hashlib.sha256(path.read_bytes()).hexdigest():
+        continue
+    if (rel.name.endswith(".samples.jsonl") or re.fullmatch(r"\d{4}-\d{2}-\d{2}\.json", rel.name)
+            or (rel.parent.name == "health" and rel.name.startswith(("grant.json", "reserved.json")))):
+        findings.append({"file": name, "rule": "private-health-data"})
         continue
     if blocked_parts.intersection(rel.parts) or rel.suffix.lower() in blocked_suffixes or rel.name in blocked_names or rel.name.startswith(".env."):
         findings.append({"file": name, "rule": "private-or-generated-file"})

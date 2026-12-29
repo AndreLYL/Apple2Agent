@@ -182,7 +182,7 @@ export function createApplication(
         config.events.callback_hosts,
         undefined,
         Date.now,
-        new AppleWatchSources(app, refs, native, approvals.mailHub!),
+        new AppleWatchSources(app, refs, native, approvals.mailHub!, directory),
       );
       return events;
     },
