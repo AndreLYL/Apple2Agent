@@ -60,7 +60,7 @@ test("real ImapFlow protocol: EXAMINE, BODY.PEEK, Draft APPEND, UID search and s
           done('* LIST (\\Noselect) "/" ""\r\n');
         else if (command.startsWith("LIST"))
           done(
-            '* LIST (\\Inbox) "/" "INBOX"\r\n* LIST (\\Drafts) "/" "Drafts"\r\n',
+            '* LIST (\\Inbox) "/" "INBOX"\r\n* LIST (\\NoSelect \\HasChildren) "/" "Group"\r\n* LIST (\\Drafts) "/" "Drafts"\r\n',
           );
         else if (command.startsWith("EXAMINE") || command.startsWith("SELECT"))
           done(
@@ -130,6 +130,10 @@ test("real ImapFlow protocol: EXAMINE, BODY.PEEK, Draft APPEND, UID search and s
         ?.path,
       "Drafts",
     );
+    assert.equal(
+      (await adapter.folders(ctx)).find((f) => f.path === "Group")?.selectable,
+      false,
+    );
     const found = await adapter.search(ctx, "INBOX", { all: true });
     assert.deepEqual(found.uids, [1]);
     const message = await adapter.read(
@@ -156,4 +160,57 @@ test("real ImapFlow protocol: EXAMINE, BODY.PEEK, Draft APPEND, UID search and s
     for (const socket of sockets) socket.destroy();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test("regular display and writes share a revision, oversized mail can only be previewed", async () => {
+  const { AdvancedIMAPAdapter } =
+    await import("../src/adapters/imap-advanced.js");
+  const raw = Buffer.from(
+    "Subject: Test\r\nContent-Type: text/plain\r\n\r\nPreview",
+  );
+  let size = raw.length,
+    uid = 9;
+  let calls = 0;
+  const fake = {
+    on() {},
+    async connect() {
+      calls++;
+    },
+    close() {},
+    mailbox: { uidValidity: 7n },
+    async getMailboxLock(path: string, opts: { readOnly: boolean }) {
+      assert.equal(path, "INBOX");
+      assert.equal(opts.readOnly, true);
+      return { release() {} };
+    },
+    async fetchOne(_uid: number, q: any) {
+      if (q.source) return { uid, source: raw };
+      return { uid, size, flags: new Set(), modseq: 3n };
+    },
+  };
+  const cfg = config(),
+    ctx = {
+      ...cfg,
+      actor_id: "test",
+      capabilities: new Set(allCapabilities),
+      signal: AbortSignal.timeout(5000),
+    };
+  const adapter = new AdvancedIMAPAdapter(
+    cfg,
+    { get: async () => "fixture" },
+    () => fake as any,
+  );
+  const ref = { folder: "INBOX", uidvalidity: "7", uid: 9 };
+  const message = await adapter.display(ctx, ref);
+  assert.equal(calls, 1);
+  assert.equal(message.truncated, false);
+  assert.equal(message.revision, (await adapter.raw(ctx, ref)).revision);
+  size = 9 * 1024 * 1024;
+  const big = await adapter.display(ctx, ref);
+  assert.match(big.body_text, /Preview/);
+  assert.equal(big.truncated, true);
+  assert.equal(big.revision, undefined);
+  await assert.rejects(adapter.raw(ctx, ref), { code: "CONTENT_TOO_LARGE" });
+  uid = 10;
+  await assert.rejects(adapter.display(ctx, ref), { code: "NOT_FOUND" });
 });

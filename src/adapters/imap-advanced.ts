@@ -1,4 +1,4 @@
-import { IMAPAdapter, type MailRef } from "./imap.js";
+import { IMAPAdapter, parseMessage, summary, type MailRef } from "./imap.js";
 import type { AccessContext } from "../core/context.js";
 import { AppError } from "../core/errors.js";
 import { hash } from "../core/references.js";
@@ -26,43 +26,93 @@ export class AdvancedIMAPAdapter extends IMAPAdapter {
       }));
     });
   }
-  async raw(ctx: AccessContext, ref: MailRef, max = 8 * 1024 * 1024) {
+  private async source(
+    ctx: AccessContext,
+    ref: MailRef,
+    max: number,
+    allowPreview: boolean,
+  ) {
     return this.mailbox(ctx, ref.folder, ref.uidvalidity, async (client) => {
       const meta = await client.fetchOne(
         ref.uid,
         { size: true, flags: true, envelope: true },
         { uid: true },
       );
-      if (!meta)
+      if (!meta || meta.uid !== ref.uid)
         throw new AppError("NOT_FOUND", "Message is no longer available.");
-      if ((meta.size ?? Infinity) > max)
+      const oversized = (meta.size ?? Infinity) > max;
+      if (oversized && !allowPreview)
         throw new AppError(
           "CONTENT_TOO_LARGE",
           "Raw mail exceeds the 8 MiB parsing limit.",
         );
       const m = await client.fetchOne(
         ref.uid,
-        { source: { maxLength: max } },
+        { source: { maxLength: oversized ? 256 * 1024 : max } },
         { uid: true },
       );
-      if (!m || !m.source || (meta.size ?? 0) > m.source.length)
+      if (
+        !m ||
+        m.uid !== ref.uid ||
+        !m.source ||
+        (!oversized && (meta.size ?? 0) > m.source.length)
+      )
         throw new AppError(
           "CONTENT_TOO_LARGE",
           "Incomplete MIME source cannot be processed.",
         );
       const flags = [...(meta.flags ?? [])].sort();
       return {
+        meta,
         source: m.source,
         flags,
         modseq: meta.modseq?.toString(),
-        revision: hash([
-          ref,
-          flags,
-          meta.modseq?.toString(),
-          hash(m.source.toString("base64")),
-        ]),
+        revision: oversized
+          ? undefined
+          : hash([
+              ref,
+              flags,
+              meta.modseq?.toString(),
+              hash(m.source.toString("base64")),
+            ]),
       };
     });
+  }
+  async raw(ctx: AccessContext, ref: MailRef, max = 8 * 1024 * 1024) {
+    const { source, flags, modseq, revision } = await this.source(
+      ctx,
+      ref,
+      max,
+      false,
+    );
+    if (!revision)
+      throw new AppError("INCOMPLETE_DATA", "No complete message revision.");
+    return { source, flags, modseq, revision };
+  }
+  // Display and revision use the same read-only mailbox snapshot. Large
+  // attachment-heavy mail may still expose body text, never a writable revision.
+  async display(ctx: AccessContext, ref: MailRef) {
+    const { source, meta, flags, revision } = await this.source(
+      ctx,
+      ref,
+      8 * 1024 * 1024,
+      true,
+    );
+    const preview = source.subarray(0, 2 * 1024 * 1024);
+    const parsed = await parseMessage(
+      preview,
+      131072,
+      !revision || source.length > preview.length,
+    );
+    return {
+      ...summary(meta, ref.folder, ref.uidvalidity),
+      ...parsed,
+      draft: flags.includes("\\Draft"),
+      flags,
+      ...(revision
+        ? { revision }
+        : { revision_unavailable: "CONTENT_TOO_LARGE" }),
+    };
   }
   async appendRaw(
     ctx: AccessContext,

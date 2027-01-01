@@ -33,11 +33,12 @@ const baseline = {
   },
 };
 
-async function discover(profile: Profile) {
+async function discover(profile: Profile, mail_accounts?: string[]) {
   const directory = await mkdtemp(join(tmpdir(), "a2a-discovery-"));
   const cfg = {
     ...config(),
     hub: {
+      mail_accounts,
       enabled_modules: [
         "calendar",
         "mail",
@@ -201,4 +202,30 @@ test("risk hints distinguish replacement, additive preparation and local action 
     idempotentHint: false,
     openWorldHint: true,
   });
+});
+
+test("QQ-only grants hide unscoped iCloud tools in modern profiles", async () => {
+  for (const profile of ["readonly", "all"] as const) {
+    const names = (await discover(profile, ["imap:example"])).map(
+      (t) => t.name,
+    );
+    for (const legacy of [
+      "mail_search",
+      "mail_read",
+      "mail_folders",
+      "mail_draft_create",
+    ])
+      assert.ok(!names.includes(legacy));
+    for (const tool of [
+      "mail_search_messages",
+      "mail_list_accounts",
+      "mail_get_message",
+    ])
+      assert.ok(names.includes(tool));
+    assert.ok(
+      (await discover(profile, ["icloud:primary"])).some(
+        (t) => t.name === "mail_search",
+      ),
+    );
+  }
 });

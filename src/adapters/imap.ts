@@ -33,7 +33,15 @@ export interface Message extends MailSummary {
   attachments: { filename?: string; content_type: string; size: number }[];
   draft: boolean;
 }
+export type SearchReader = Pick<
+  MailAdapter,
+  "search" | "summaries" | "folders"
+>;
 export interface MailAdapter {
+  searchSession?<T>(
+    ctx: AccessContext,
+    fn: (reader: SearchReader) => Promise<T>,
+  ): Promise<T>;
   folders(ctx: AccessContext): Promise<Folder[]>;
   search(
     ctx: AccessContext,
@@ -87,7 +95,7 @@ export async function parseMessage(
     })),
   };
 }
-function summary(
+export function summary(
   message: FetchMessageObject,
   folder: string,
   uidvalidity: string,
@@ -163,7 +171,9 @@ export class IMAPAdapter implements MailAdapter {
       connected = true;
       return await fn(client);
     } catch (e) {
-      const mapped = safeError(e);
+      const mapped = safeError(
+        !write && ctx.signal.aborted ? ctx.signal.reason : e,
+      );
       if (write && !connected) mapped.write_state = "failed_before_write";
       throw mapped;
     } finally {
@@ -180,50 +190,93 @@ export class IMAPAdapter implements MailAdapter {
     expected: string | undefined,
     fn: (client: ImapFlow, validity: string) => Promise<T>,
   ) {
-    return this.using(ctx, async (client) => {
-      const lock = await client.getMailboxLock(folder, { readOnly: true });
-      try {
-        const validity = this.validity(client);
-        if (!validity || (expected && validity !== expected))
-          throw new AppError(
-            "STALE_REFERENCE",
-            "Mailbox UIDVALIDITY changed.",
-            "Search again for a fresh message reference.",
-          );
-        return await fn(client, validity);
-      } finally {
-        lock.release();
-      }
-    });
-  }
-  async folders(ctx: AccessContext) {
-    return this.using(ctx, async (client) =>
-      (await client.list()).map((f) => ({
-        path: f.path,
-        name: f.name,
-        special_use: f.specialUse,
-        selectable: !f.flags.has("\\Noselect"),
-      })),
+    return this.using(ctx, (client) =>
+      this.examine(client, folder, expected, fn),
     );
   }
+  private async examine<T>(
+    client: ImapFlow,
+    folder: string,
+    expected: string | undefined,
+    fn: (client: ImapFlow, validity: string) => Promise<T>,
+  ) {
+    const lock = await client.getMailboxLock(folder, { readOnly: true });
+    try {
+      const validity = this.validity(client);
+      if (!validity || (expected && validity !== expected))
+        throw new AppError(
+          "STALE_REFERENCE",
+          "Mailbox UIDVALIDITY changed.",
+          "Search again for a fresh message reference.",
+        );
+      return await fn(client, validity);
+    } finally {
+      lock.release();
+    }
+  }
+  // One short-lived connection per query, including LIST, read-only folder
+  // selections and any missing-UID retry. It is never shared across requests.
+  async searchSession<T>(
+    ctx: AccessContext,
+    fn: (reader: SearchReader) => Promise<T>,
+  ) {
+    return this.using(ctx, (client) =>
+      fn({
+        folders: async () =>
+          (await client.list()).map((f) => ({
+            path: f.path,
+            name: f.name,
+            special_use: f.specialUse,
+            selectable: ![...f.flags].some((flag) =>
+              ["\\noselect", "\\nonexistent"].includes(flag.toLowerCase()),
+            ),
+          })),
+        search: (_, folder, query) =>
+          this.examine(
+            client,
+            folder,
+            undefined,
+            async (client, uidvalidity) => {
+              const result = await client.search(query, { uid: true });
+              if (!Array.isArray(result))
+                throw new AppError(
+                  "NETWORK_ERROR",
+                  "IMAP could not complete the search.",
+                  "Narrow the query and retry.",
+                  true,
+                );
+              if (result.length > 100000)
+                throw new AppError(
+                  "CONTENT_TOO_LARGE",
+                  "Search matched more than 100,000 messages.",
+                  "Add a date, sender, or subject filter.",
+                );
+              return { uidvalidity, uids: result.sort((a, b) => b - a) };
+            },
+          ),
+        summaries: async (_, folder, validity, uids) => {
+          if (!uids.length) return [];
+          return this.examine(client, folder, validity, async (client, uv) => {
+            const messages = await client.fetchAll(
+              uids.join(","),
+              { envelope: true, flags: true },
+              { uid: true },
+            );
+            return messages
+              .map((m) => summary(m, folder, uv))
+              .sort((a, b) => b.ref.uid - a.ref.uid);
+          });
+        },
+      }),
+    );
+  }
+  async folders(ctx: AccessContext) {
+    return this.searchSession(ctx, (reader) => reader.folders(ctx));
+  }
   async search(ctx: AccessContext, folder: string, query: SearchObject) {
-    return this.mailbox(ctx, folder, undefined, async (client, uidvalidity) => {
-      const result = await client.search(query, { uid: true });
-      if (!Array.isArray(result))
-        throw new AppError(
-          "NETWORK_ERROR",
-          "IMAP could not complete the search.",
-          "Narrow the query and retry.",
-          true,
-        );
-      if (result.length > 100000)
-        throw new AppError(
-          "CONTENT_TOO_LARGE",
-          "Search matched more than 100,000 messages.",
-          "Add a date, sender, or subject filter.",
-        );
-      return { uidvalidity, uids: result.sort((a, b) => b - a) };
-    });
+    return this.searchSession(ctx, (reader) =>
+      reader.search(ctx, folder, query),
+    );
   }
   async summaries(
     ctx: AccessContext,
@@ -232,16 +285,9 @@ export class IMAPAdapter implements MailAdapter {
     uids: number[],
   ) {
     if (!uids.length) return [];
-    return this.mailbox(ctx, folder, validity, async (client, uv) => {
-      const messages = await client.fetchAll(
-        uids.join(","),
-        { envelope: true, flags: true },
-        { uid: true },
-      );
-      return messages
-        .map((m) => summary(m, folder, uv))
-        .sort((a, b) => b.ref.uid - a.ref.uid);
-    });
+    return this.searchSession(ctx, (reader) =>
+      reader.summaries(ctx, folder, validity, uids),
+    );
   }
   async read(ctx: AccessContext, ref: MailRef, maxChars: number) {
     return this.mailbox(
@@ -259,7 +305,7 @@ export class IMAPAdapter implements MailAdapter {
           },
           { uid: true },
         );
-        if (!message || !message.source)
+        if (!message || message.uid !== ref.uid || !message.source)
           throw new AppError(
             "NOT_FOUND",
             "The message is no longer available.",
