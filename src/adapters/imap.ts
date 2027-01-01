@@ -255,6 +255,64 @@ export class IMAPAdapter implements MailAdapter {
       lock.release();
     }
   }
+  private async matchingUIDs(client: ImapFlow, query: SearchObject) {
+    const search = async (conditions: SearchObject) => {
+      const ids = await client.search(conditions, { uid: true });
+      if (!Array.isArray(ids))
+        throw new AppError(
+          "NETWORK_ERROR",
+          "IMAP could not complete the search.",
+          "Narrow the query and retry.",
+          true,
+        );
+      if (ids.length > 100000)
+        throw new AppError(
+          "CONTENT_TOO_LARGE",
+          "Search matched more than 100,000 messages.",
+          "Add a date, sender, or subject filter.",
+        );
+      return ids;
+    };
+    // QQ can silently OR several header conditions, return zero when combined
+    // with BEFORE, or ignore TEXT. Never treat those responses as exact hits.
+    const { from, subject, text, all, ...filters } = query;
+    if (
+      this.config.imap_host.toLowerCase() !== "imap.qq.com" ||
+      !(from || subject || text)
+    )
+      return search(query);
+    let matches: number[] | undefined;
+    const intersect = (ids: Set<number>) => {
+      matches =
+        matches === undefined
+          ? [...ids]
+          : matches.filter((uid) => ids.has(uid));
+    };
+    if (Object.keys(filters).length) matches = await search(filters);
+    if (from && matches?.length !== 0)
+      intersect(new Set(await search({ from })));
+    if (subject && matches?.length !== 0)
+      intersect(new Set(await search({ subject })));
+    if (text && matches?.length !== 0) {
+      const any = new Set<number>();
+      for (const q of [
+        { subject: text },
+        { from: text },
+        { to: text },
+        { body: text },
+      ]) {
+        for (const uid of await search(q)) any.add(uid);
+        if (any.size > 100000)
+          throw new AppError(
+            "CONTENT_TOO_LARGE",
+            "Text search exceeded the UID budget.",
+            "Narrow the text query.",
+          );
+      }
+      intersect(any);
+    }
+    return matches ?? [];
+  }
   // One short-lived connection per query, including LIST, read-only folder
   // selections and any missing-UID retry. It is never shared across requests.
   async searchSession<T>(
@@ -278,20 +336,7 @@ export class IMAPAdapter implements MailAdapter {
             folder,
             undefined,
             async (client, uidvalidity) => {
-              const result = await client.search(query, { uid: true });
-              if (!Array.isArray(result))
-                throw new AppError(
-                  "NETWORK_ERROR",
-                  "IMAP could not complete the search.",
-                  "Narrow the query and retry.",
-                  true,
-                );
-              if (result.length > 100000)
-                throw new AppError(
-                  "CONTENT_TOO_LARGE",
-                  "Search matched more than 100,000 messages.",
-                  "Add a date, sender, or subject filter.",
-                );
+              const result = await this.matchingUIDs(client, query);
               return { uidvalidity, uids: result.sort((a, b) => b - a) };
             },
           ),

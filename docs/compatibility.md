@@ -26,6 +26,8 @@ IMAP applies all filters before paging. Dates use the server's internal message 
 
 Cursors expire after 15 minutes of inactivity. Later arrivals appear on a fresh search. If earlier matches change, restart on `STALE_REFERENCE`. On a timeout or incomplete fetch, retry the same page with a smaller limit. The account's provider controls which messages are visible. Reads use a read-only mailbox and return bounded text. Check `truncated` before treating the text as complete. If the server omits an envelope, Apple2Agent requests the subject, date and address headers for the missing UID. Messages larger than 8 MiB or with a reported size that differs from the returned bytes can provide a read-only preview without a revision. That preview cannot authorize a write.
 
+QQ can ignore an IMAP TEXT filter or combine several criteria incorrectly. For `imap.qq.com`, Apple2Agent intersects the separate server UID sets before paging. A text query covers the union of the provider's subject, sender, recipient (To) and body indexes. It does not search attachment bytes or every header. The response identifies these fields in `text_scope`.
+
 A QQ Sent-folder subject search did not immediately find a message that folder enumeration could read. Do not resend mail because a search result is missing. SMTP acceptance, a saved Sent copy and recipient delivery are different states.
 
 The IMAP/SMTP adapter currently uses independently configured credentials; it does not extract Mac Mail passwords or OAuth tokens. Providers requiring OAuth without an app-password route are not supported by that adapter. Mac Mail integration and protocol integration are separate capabilities.

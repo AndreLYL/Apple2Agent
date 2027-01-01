@@ -637,6 +637,9 @@ export class MailModule implements Module {
       );
       return {
         ...page,
+        ...(a.text && this.config.imap_host.toLowerCase() === "imap.qq.com"
+          ? { text_scope: ["subject", "from", "to", "body"] }
+          : {}),
         messages: page.messages.map((m) =>
           this.view(
             {

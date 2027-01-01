@@ -283,3 +283,79 @@ test("missing ENVELOPE falls back to selected headers for the same UID and keeps
   assert.equal(display.revision_unavailable, "INCOMPLETE_DATA");
   await assert.rejects(adapter.raw(ctx, ref), { code: "INCOMPLETE_DATA" });
 });
+
+test("QQ intersects separate search conditions and never sends an ignored TEXT condition", async () => {
+  const calls: any[] = [];
+  const fake = {
+    on() {},
+    async connect() {},
+    close() {},
+    mailbox: { uidValidity: 7n },
+    async getMailboxLock() {
+      return { release() {} };
+    },
+    async search(q: any) {
+      calls.push(q);
+      if (q.before) return [1, 2, 3, 4];
+      if (q.from === "person") return [2, 3, 4, 5];
+      if (q.subject === "word") return [1, 2, 4];
+      if (q.subject === "token") return [2, 5];
+      if (q.to === "token") return [3];
+      if (q.from === "token") return [1];
+      if (q.body === "token") return [2, 4];
+      return [];
+    },
+  };
+  const cfg = { ...config(), imap_host: "imap.qq.com" },
+    ctx = {
+      ...cfg,
+      actor_id: "test",
+      capabilities: new Set(allCapabilities),
+      signal: AbortSignal.timeout(5000),
+    };
+  const adapter = new IMAPAdapter(
+    cfg,
+    { get: async () => "fixture" },
+    () => fake as any,
+    true,
+  );
+  const result = await adapter.search(ctx, "INBOX", {
+    all: true,
+    before: "2026-02-01",
+    seen: false,
+    from: "person",
+    subject: "word",
+    text: "token",
+  });
+  assert.deepEqual(result.uids, [4, 2]);
+  assert.deepEqual(calls, [
+    { before: "2026-02-01", seen: false },
+    { from: "person" },
+    { subject: "word" },
+    { subject: "token" },
+    { from: "token" },
+    { to: "token" },
+    { body: "token" },
+  ]);
+  assert.deepEqual(
+    (await adapter.search(ctx, "INBOX", { text: "absent" })).uids,
+    [],
+  );
+  assert.deepEqual(
+    (await adapter.search(ctx, "INBOX", { text: "token" })).uids,
+    [5, 4, 3, 2, 1],
+  );
+  calls.length = 0;
+  const other = new IMAPAdapter(
+    { ...cfg, imap_host: "imap.example.org" },
+    { get: async () => "fixture" },
+    () => fake as any,
+    true,
+  );
+  await other.search(ctx, "INBOX", {
+    all: true,
+    subject: "word",
+    text: "token",
+  });
+  assert.deepEqual(calls, [{ all: true, subject: "word", text: "token" }]);
+});
