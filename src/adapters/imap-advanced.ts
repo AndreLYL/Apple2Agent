@@ -1,7 +1,75 @@
+import type { ImapFlow } from "imapflow";
+import { simpleParser, type Attachment, type ParsedMail } from "mailparser";
 import { IMAPAdapter, parseMessage, summary, type MailRef } from "./imap.js";
 import type { AccessContext } from "../core/context.js";
 import { AppError } from "../core/errors.js";
 import { hash } from "../core/references.js";
+
+const maxSourceBytes = 8 * 1024 * 1024;
+export function selectAttachment(parsed: ParsedMail, index: number) {
+  const item = parsed.attachments[index];
+  if (!item)
+    throw new AppError("NOT_FOUND", "Attachment index is unavailable.");
+  if (item.content.length > 4 * 1024 * 1024)
+    throw new AppError("CONTENT_TOO_LARGE", "Attachment exceeds 4 MiB.");
+  return item;
+}
+
+// Some servers report a different RFC822.SIZE for intact multipart mail.
+// Recover only the requested attachment, never a revision of the message.
+async function verifyPart(
+  client: ImapFlow,
+  uid: number,
+  source: Buffer,
+  parsed: ParsedMail,
+  item: Attachment,
+) {
+  const type = parsed.headers.get("content-type");
+  const boundary =
+    typeof type === "object" &&
+    "params" in type &&
+    "boundary" in type.params &&
+    typeof type.value === "string" &&
+    /^multipart\//i.test(type.value)
+      ? type.params.boundary
+      : undefined;
+  const key = item.partId;
+  const encoding = item.headers.get("content-transfer-encoding");
+  const incomplete = new AppError(
+    "INCOMPLETE_DATA",
+    "The attachment could not be verified against its MIME part.",
+  );
+  if (
+    typeof boundary !== "string" ||
+    !boundary ||
+    !source
+      .toString("latin1")
+      .trimEnd()
+      .endsWith("\n--" + boundary + "--") ||
+    !key ||
+    !/^[1-9]\d*(?:\.[1-9]\d*)*$/.test(key) ||
+    typeof encoding !== "string" ||
+    encoding.trim().toLowerCase() !== "base64"
+  )
+    throw incomplete;
+  const row = await client.fetchOne(
+    uid,
+    { bodyParts: [{ key, maxLength: maxSourceBytes + 1 }] },
+    { uid: true },
+  );
+  const part = row && row.uid === uid && row.bodyParts?.get(key);
+  // Compare canonical base64 so a permissive decoder cannot hide invalid
+  // characters, missing padding or a truncated final block. Ignore line wraps.
+  if (
+    !part ||
+    !part.length ||
+    part.length > maxSourceBytes ||
+    part.toString("latin1").replace(/[ \t\r\n]+/g, "") !==
+      item.content.toString("base64")
+  )
+    throw incomplete;
+}
+
 export class AdvancedIMAPAdapter extends IMAPAdapter {
   async changes(
     ctx: AccessContext,
@@ -27,67 +95,97 @@ export class AdvancedIMAPAdapter extends IMAPAdapter {
     });
   }
   private async source(
-    ctx: AccessContext,
+    client: ImapFlow,
     ref: MailRef,
     max: number,
-    allowPreview: boolean,
+    mode: "raw" | "preview" | "attachment",
   ) {
+    let meta = await client.fetchOne(
+      ref.uid,
+      { size: true, flags: true, envelope: true },
+      { uid: true },
+    );
+    if (!meta || !meta.envelope)
+      meta = (await this.headerRows(client, [ref.uid]))[0] ?? false;
+    if (!meta || meta.uid !== ref.uid)
+      throw new AppError("NOT_FOUND", "Message is no longer available.");
+    const oversized = (meta.size ?? Infinity) > max;
+    if (oversized && mode !== "preview")
+      throw new AppError(
+        "CONTENT_TOO_LARGE",
+        "Raw mail exceeds the 8 MiB parsing limit.",
+      );
+    const m = await client.fetchOne(
+      ref.uid,
+      {
+        source: {
+          maxLength: oversized
+            ? 256 * 1024
+            : mode === "attachment"
+              ? max + 1
+              : max,
+        },
+      },
+      { uid: true },
+    );
+    if (!m || m.uid !== ref.uid || !m.source?.length)
+      throw new AppError(
+        "INCOMPLETE_DATA",
+        "The requested message source is unavailable.",
+      );
+    if (mode === "attachment" && m.source.length > max)
+      throw new AppError(
+        "CONTENT_TOO_LARGE",
+        "Raw mail exceeds the 8 MiB parsing limit.",
+      );
+    const incomplete = (meta.size ?? Infinity) !== m.source.length;
+    if (incomplete && mode === "raw")
+      throw new AppError(
+        "INCOMPLETE_DATA",
+        "The message size and source length differ. A full revision is unavailable.",
+      );
+    const flags = [...(meta.flags ?? [])].sort();
+    return {
+      meta,
+      source: m.source,
+      flags,
+      modseq: meta.modseq?.toString(),
+      revision:
+        mode === "attachment" || oversized || incomplete
+          ? undefined
+          : hash([
+              ref,
+              flags,
+              meta.modseq?.toString(),
+              hash(m.source.toString("base64")),
+            ]),
+    };
+  }
+  async attachment(ctx: AccessContext, ref: MailRef, index: number) {
     return this.mailbox(ctx, ref.folder, ref.uidvalidity, async (client) => {
-      let meta = await client.fetchOne(
-        ref.uid,
-        { size: true, flags: true, envelope: true },
-        { uid: true },
+      const { source, meta } = await this.source(
+        client,
+        ref,
+        maxSourceBytes,
+        "attachment",
       );
-      if (!meta || !meta.envelope)
-        meta = (await this.headerRows(client, [ref.uid]))[0] ?? false;
-      if (!meta || meta.uid !== ref.uid)
-        throw new AppError("NOT_FOUND", "Message is no longer available.");
-      const oversized = (meta.size ?? Infinity) > max;
-      if (oversized && !allowPreview)
-        throw new AppError(
-          "CONTENT_TOO_LARGE",
-          "Raw mail exceeds the 8 MiB parsing limit.",
-        );
-      const m = await client.fetchOne(
-        ref.uid,
-        { source: { maxLength: oversized ? 256 * 1024 : max } },
-        { uid: true },
-      );
-      if (!m || m.uid !== ref.uid || !m.source?.length)
-        throw new AppError(
-          "INCOMPLETE_DATA",
-          "The requested message source is unavailable.",
-        );
-      const incomplete = (meta.size ?? Infinity) !== m.source.length;
-      if (incomplete && !allowPreview)
-        throw new AppError(
-          "INCOMPLETE_DATA",
-          "The message size and source length differ. A full revision is unavailable.",
-        );
-      const flags = [...(meta.flags ?? [])].sort();
-      return {
-        meta,
-        source: m.source,
-        flags,
-        modseq: meta.modseq?.toString(),
-        revision:
-          oversized || incomplete
-            ? undefined
-            : hash([
-                ref,
-                flags,
-                meta.modseq?.toString(),
-                hash(m.source.toString("base64")),
-              ]),
-      };
+      const parsed = await simpleParser(source, {
+        skipHtmlToText: true,
+        skipTextToHtml: true,
+        skipImageLinks: true,
+      });
+      const item = selectAttachment(parsed, index);
+      if (meta.size !== source.length)
+        await verifyPart(client, ref.uid, source, parsed, item);
+      return item;
     });
   }
-  async raw(ctx: AccessContext, ref: MailRef, max = 8 * 1024 * 1024) {
-    const { source, flags, modseq, revision } = await this.source(
+  async raw(ctx: AccessContext, ref: MailRef, max = maxSourceBytes) {
+    const { source, flags, modseq, revision } = await this.mailbox(
       ctx,
-      ref,
-      max,
-      false,
+      ref.folder,
+      ref.uidvalidity,
+      (client) => this.source(client, ref, max, "raw"),
     );
     if (!revision)
       throw new AppError("INCOMPLETE_DATA", "No complete message revision.");
@@ -96,11 +194,11 @@ export class AdvancedIMAPAdapter extends IMAPAdapter {
   // Display and revision use the same read-only mailbox snapshot. Large
   // attachment-heavy mail may still expose body text, never a writable revision.
   async display(ctx: AccessContext, ref: MailRef) {
-    const { source, meta, flags, revision } = await this.source(
+    const { source, meta, flags, revision } = await this.mailbox(
       ctx,
-      ref,
-      8 * 1024 * 1024,
-      true,
+      ref.folder,
+      ref.uidvalidity,
+      (client) => this.source(client, ref, maxSourceBytes, "preview"),
     );
     const preview = source.subarray(0, 2 * 1024 * 1024);
     const parsed = await parseMessage(
@@ -117,7 +215,7 @@ export class AdvancedIMAPAdapter extends IMAPAdapter {
         ? { revision }
         : {
             revision_unavailable:
-              (meta.size ?? Infinity) > 8 * 1024 * 1024
+              (meta.size ?? Infinity) > maxSourceBytes
                 ? "CONTENT_TOO_LARGE"
                 : "INCOMPLETE_DATA",
           }),
