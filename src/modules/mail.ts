@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { toolDescription } from "../core/tool-descriptions.js";
 import { z } from "zod";
 import { mailPage } from "../services/mail-page.js";
@@ -21,7 +22,10 @@ import { References, hash } from "../core/references.js";
 import { HubState } from "../core/hub-state.js";
 import { ApprovalStore } from "../core/approvals.js";
 import { AppError } from "../core/errors.js";
-import { AdvancedIMAPAdapter } from "../adapters/imap-advanced.js";
+import {
+  AdvancedIMAPAdapter,
+  selectAttachment,
+} from "../adapters/imap-advanced.js";
 import { SMTPAdapter } from "../adapters/smtp.js";
 import type { MailRef } from "../adapters/imap.js";
 import type { Module, ToolRegistry } from "./types.js";
@@ -778,18 +782,20 @@ export class MailModule implements Module {
         ),
       };
     if (op === "attachment") {
-      const { p } = await this.read(ctx, a.account_id, a.message_ref, true);
-      const item = p.attachments[a.index];
-      if (!item)
-        throw new AppError("NOT_FOUND", "Attachment index is unavailable.");
-      if (item.size > 4 * 1024 * 1024)
-        throw new AppError("CONTENT_TOO_LARGE", "Attachment exceeds 4 MiB.");
+      const r = this.reference(ctx, a.account_id, a.message_ref);
+      const item =
+        r.backend === "icloud"
+          ? await this.imap.attachment(ctx, r.ref as MailRef, a.index)
+          : selectAttachment(
+              (await this.read(ctx, a.account_id, a.message_ref, true)).p,
+              a.index,
+            );
       return {
         filename: item.filename,
         content_type: item.contentType,
-        size: item.size,
+        size: item.content.length,
         base64: item.content.toString("base64"),
-        sha256: hash(item.content.toString("base64")),
+        sha256: createHash("sha256").update(item.content).digest("hex"),
       };
     }
     if (op === "bookings") {

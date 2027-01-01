@@ -359,3 +359,118 @@ test("QQ intersects separate search conditions and never sends an ignored TEXT c
   });
   assert.deepEqual(calls, [{ all: true, subject: "word", text: "token" }]);
 });
+
+test("QQ size drift permits only independently verified MIME downloads on the same read-only UID", async () => {
+  const { AdvancedIMAPAdapter } =
+    await import("../src/adapters/imap-advanced.js");
+  const limit = 8 * 1024 * 1024;
+  const pdf = Buffer.from("%PDF-1.4\nfixture\n%%EOF\n");
+  const encoded = pdf.toString("base64");
+  const message = (payload: string) =>
+    Buffer.from(
+      [
+        "Subject: Example",
+        "MIME-Version: 1.0",
+        "Content-Type: multipart/mixed; boundary=test",
+        "",
+        "--test",
+        "Content-Type: text/plain",
+        "",
+        "Example",
+        "--test",
+        "Content-Type: image/png",
+        "Content-Disposition: attachment; filename=first.png",
+        "Content-Transfer-Encoding: base64",
+        "",
+        "YWJj",
+        "--test",
+        "Content-Type: application/octet-stream",
+        "Content-Disposition: attachment; filename=test.pdf",
+        "Content-Transfer-Encoding: base64",
+        "",
+        payload,
+        "--test--",
+        "",
+      ].join("\r\n"),
+    );
+  const ref = { folder: "INBOX", uidvalidity: "7", uid: 9 };
+  let source = message(encoded);
+  let size = source.length,
+    partUid = ref.uid,
+    reads = 0;
+  let part = encoded.slice(0, 8) + "\r\n" + encoded.slice(8) + "\r\n\r\n";
+  const fake = {
+    on() {},
+    async connect() {},
+    close() {},
+    mailbox: { uidValidity: 7n },
+    async getMailboxLock(path: string, options: any) {
+      assert.equal(path, ref.folder);
+      assert.equal(options.readOnly, true);
+      return { release() {} };
+    },
+    async fetchOne(uid: number, query: any, options: any) {
+      assert.equal(uid, ref.uid);
+      assert.equal(options.uid, true);
+      if (query.source)
+        return { uid, source: source.subarray(0, query.source.maxLength) };
+      if (query.bodyParts) {
+        reads++;
+        assert.deepEqual(query.bodyParts, [{ key: "3", maxLength: limit + 1 }]);
+        return {
+          uid: partUid,
+          bodyParts: new Map(part ? [["3", Buffer.from(part)]] : []),
+        };
+      }
+      return { uid, size, envelope: { subject: "Example" }, flags: new Set() };
+    },
+  };
+  const cfg = config(),
+    ctx = {
+      ...cfg,
+      actor_id: "test",
+      capabilities: new Set(allCapabilities),
+      signal: AbortSignal.timeout(10000),
+    };
+  const adapter = new AdvancedIMAPAdapter(
+    cfg,
+    { get: async () => "fixture" },
+    () => fake as any,
+  );
+  const download = () => adapter.attachment(ctx, ref, 1);
+  assert.deepEqual((await download()).content, pdf);
+  assert.equal(reads, 0);
+  for (const delta of [-15, 15]) {
+    size = source.length + delta;
+    assert.deepEqual((await download()).content, pdf);
+    await assert.rejects(adapter.raw(ctx, ref), { code: "INCOMPLETE_DATA" });
+    assert.equal((await adapter.display(ctx, ref)).revision, undefined);
+  }
+  assert.equal(reads, 2);
+  await assert.rejects(adapter.attachment(ctx, ref, 2), { code: "NOT_FOUND" });
+  await assert.rejects(
+    adapter.attachment(ctx, { ...ref, uidvalidity: "6" }, 1),
+    { code: "STALE_REFERENCE" },
+  );
+  partUid++;
+  await assert.rejects(download(), { code: "INCOMPLETE_DATA" });
+  partUid--;
+  for (part of [
+    "",
+    encoded.slice(0, -4),
+    "?" + encoded,
+    "AAAA" + encoded.slice(4),
+  ]) {
+    await assert.rejects(download(), { code: "INCOMPLETE_DATA" });
+  }
+  part = encoded;
+  source = message(encoded).subarray(0, -10);
+  await assert.rejects(download(), { code: "INCOMPLETE_DATA" });
+  source = message(Buffer.alloc(4 * 1024 * 1024 + 1).toString("base64"));
+  await assert.rejects(download(), { code: "CONTENT_TOO_LARGE" });
+  source = Buffer.alloc(limit + 1);
+  size = limit;
+  await assert.rejects(download(), { code: "CONTENT_TOO_LARGE" });
+  size = limit + 1;
+  await assert.rejects(download(), { code: "CONTENT_TOO_LARGE" });
+});

@@ -140,7 +140,7 @@ export const toolDescriptions: Readonly<Record<string, string>> = {
   mail_get_messages:
     "Read up to 20 exact message references from one selected account without marking them seen. Per-message failures are reported.",
   mail_get_attachment:
-    "Fetch one indexed attachment from a referenced message in the selected account. Attachment bytes are bounded and untrusted.",
+    "Download by zero-based index even if the message preview is truncated. Decode base64 and verify size and SHA-256 of the bytes. Untrusted content, up to 4 MiB.",
   mail_extract_bookings:
     "Extract candidate booking details from one referenced message. Treat extracted fields as untrusted suggestions, not confirmed reservations.",
   mail_get_thread:

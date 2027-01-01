@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID, randomBytes } from "node:crypto";
+import { createHash, randomUUID, randomBytes } from "node:crypto";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -47,6 +47,10 @@ class MemoryIMAP {
       ...r,
       revision: hash([r.source.toString("base64"), r.flags.slice().sort()]),
     };
+  }
+  async attachment(ctx: any, ref: any, index: number) {
+    const { source } = await this.raw(ctx, ref);
+    return (await simpleParser(source)).attachments[index];
   }
   async find(ctx: any, folder: string, messageId: string) {
     for (const r of this.rows.values()) {
@@ -214,7 +218,13 @@ test("rich draft verifies complete MIME and lost APPEND recovers without a secon
     message_ref: r.resource.message_ref,
     index: 0,
   });
-  assert.equal(Buffer.from(attachment.base64, "base64").toString(), "附件");
+  const downloaded = Buffer.from(attachment.base64, "base64");
+  assert.equal(downloaded.toString(), "附件");
+  assert.equal(attachment.size, downloaded.length);
+  assert.equal(
+    attachment.sha256,
+    createHash("sha256").update(downloaded).digest("hex"),
+  );
   const edit = {
     ...input,
     message_ref: r.resource.message_ref,
