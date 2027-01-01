@@ -33,7 +33,15 @@ export interface Message extends MailSummary {
   attachments: { filename?: string; content_type: string; size: number }[];
   draft: boolean;
 }
+export type SearchReader = Pick<
+  MailAdapter,
+  "search" | "summaries" | "folders"
+>;
 export interface MailAdapter {
+  searchSession?<T>(
+    ctx: AccessContext,
+    fn: (reader: SearchReader) => Promise<T>,
+  ): Promise<T>;
   folders(ctx: AccessContext): Promise<Folder[]>;
   search(
     ctx: AccessContext,
@@ -87,7 +95,7 @@ export async function parseMessage(
     })),
   };
 }
-function summary(
+export function summary(
   message: FetchMessageObject,
   folder: string,
   uidvalidity: string,
@@ -163,13 +171,56 @@ export class IMAPAdapter implements MailAdapter {
       connected = true;
       return await fn(client);
     } catch (e) {
-      const mapped = safeError(e);
+      const mapped = safeError(
+        !write && ctx.signal.aborted ? ctx.signal.reason : e,
+      );
       if (write && !connected) mapped.write_state = "failed_before_write";
       throw mapped;
     } finally {
       ctx.signal.removeEventListener("abort", abort);
       client.close();
     }
+  }
+  // Some providers omit specific messages from ENVELOPE responses even
+  // though their UID, headers and source are readable. Rebuild only those
+  // summaries, using the same read-only selection and the exact missing UIDs.
+  protected async headerRows(client: ImapFlow, uids: number[]) {
+    const wanted = new Set(uids);
+    const headers = await client.fetchAll(
+      uids.join(","),
+      {
+        headers: ["From", "To", "Cc", "Subject", "Date"],
+        flags: true,
+        size: true,
+      },
+      { uid: true },
+    );
+    const rows: FetchMessageObject[] = [];
+    for (const item of headers) {
+      if (!wanted.has(item.uid) || !item.headers) continue;
+      const p = await simpleParser(item.headers, {
+        skipHtmlToText: true,
+        skipTextToHtml: true,
+        skipImageLinks: true,
+      });
+      const addresses = (v: typeof p.to) =>
+        v
+          ? (Array.isArray(v) ? v : [v]).flatMap((f) =>
+              f.value.map(({ name, address }) => ({ name, address })),
+            )
+          : [];
+      rows.push({
+        ...item,
+        envelope: {
+          date: p.date,
+          subject: p.subject,
+          from: addresses(p.from),
+          to: addresses(p.to),
+          cc: addresses(p.cc),
+        },
+      });
+    }
+    return rows;
   }
   protected validity(client: ImapFlow) {
     return client.mailbox ? String(client.mailbox.uidValidity) : "";
@@ -180,50 +231,148 @@ export class IMAPAdapter implements MailAdapter {
     expected: string | undefined,
     fn: (client: ImapFlow, validity: string) => Promise<T>,
   ) {
-    return this.using(ctx, async (client) => {
-      const lock = await client.getMailboxLock(folder, { readOnly: true });
-      try {
-        const validity = this.validity(client);
-        if (!validity || (expected && validity !== expected))
-          throw new AppError(
-            "STALE_REFERENCE",
-            "Mailbox UIDVALIDITY changed.",
-            "Search again for a fresh message reference.",
-          );
-        return await fn(client, validity);
-      } finally {
-        lock.release();
-      }
-    });
-  }
-  async folders(ctx: AccessContext) {
-    return this.using(ctx, async (client) =>
-      (await client.list()).map((f) => ({
-        path: f.path,
-        name: f.name,
-        special_use: f.specialUse,
-        selectable: !f.flags.has("\\Noselect"),
-      })),
+    return this.using(ctx, (client) =>
+      this.examine(client, folder, expected, fn),
     );
   }
-  async search(ctx: AccessContext, folder: string, query: SearchObject) {
-    return this.mailbox(ctx, folder, undefined, async (client, uidvalidity) => {
-      const result = await client.search(query, { uid: true });
-      if (!Array.isArray(result))
+  private async examine<T>(
+    client: ImapFlow,
+    folder: string,
+    expected: string | undefined,
+    fn: (client: ImapFlow, validity: string) => Promise<T>,
+  ) {
+    const lock = await client.getMailboxLock(folder, { readOnly: true });
+    try {
+      const validity = this.validity(client);
+      if (!validity || (expected && validity !== expected))
+        throw new AppError(
+          "STALE_REFERENCE",
+          "Mailbox UIDVALIDITY changed.",
+          "Search again for a fresh message reference.",
+        );
+      return await fn(client, validity);
+    } finally {
+      lock.release();
+    }
+  }
+  private async matchingUIDs(client: ImapFlow, query: SearchObject) {
+    const search = async (conditions: SearchObject) => {
+      const ids = await client.search(conditions, { uid: true });
+      if (!Array.isArray(ids))
         throw new AppError(
           "NETWORK_ERROR",
           "IMAP could not complete the search.",
           "Narrow the query and retry.",
           true,
         );
-      if (result.length > 100000)
+      if (ids.length > 100000)
         throw new AppError(
           "CONTENT_TOO_LARGE",
           "Search matched more than 100,000 messages.",
           "Add a date, sender, or subject filter.",
         );
-      return { uidvalidity, uids: result.sort((a, b) => b - a) };
-    });
+      return ids;
+    };
+    // QQ can silently OR several header conditions, return zero when combined
+    // with BEFORE, or ignore TEXT. Never treat those responses as exact hits.
+    const { from, subject, text, all, ...filters } = query;
+    if (
+      this.config.imap_host.toLowerCase() !== "imap.qq.com" ||
+      !(from || subject || text)
+    )
+      return search(query);
+    let matches: number[] | undefined;
+    const intersect = (ids: Set<number>) => {
+      matches =
+        matches === undefined
+          ? [...ids]
+          : matches.filter((uid) => ids.has(uid));
+    };
+    if (Object.keys(filters).length) matches = await search(filters);
+    if (from && matches?.length !== 0)
+      intersect(new Set(await search({ from })));
+    if (subject && matches?.length !== 0)
+      intersect(new Set(await search({ subject })));
+    if (text && matches?.length !== 0) {
+      const any = new Set<number>();
+      for (const q of [
+        { subject: text },
+        { from: text },
+        { to: text },
+        { body: text },
+      ]) {
+        for (const uid of await search(q)) any.add(uid);
+        if (any.size > 100000)
+          throw new AppError(
+            "CONTENT_TOO_LARGE",
+            "Text search exceeded the UID budget.",
+            "Narrow the text query.",
+          );
+      }
+      intersect(any);
+    }
+    return matches ?? [];
+  }
+  // One short-lived connection per query, including LIST, read-only folder
+  // selections and any missing-UID retry. It is never shared across requests.
+  async searchSession<T>(
+    ctx: AccessContext,
+    fn: (reader: SearchReader) => Promise<T>,
+  ) {
+    return this.using(ctx, (client) =>
+      fn({
+        folders: async () =>
+          (await client.list()).map((f) => ({
+            path: f.path,
+            name: f.name,
+            special_use: f.specialUse,
+            selectable: ![...f.flags].some((flag) =>
+              ["\\noselect", "\\nonexistent"].includes(flag.toLowerCase()),
+            ),
+          })),
+        search: (_, folder, query) =>
+          this.examine(
+            client,
+            folder,
+            undefined,
+            async (client, uidvalidity) => {
+              const result = await this.matchingUIDs(client, query);
+              return { uidvalidity, uids: result.sort((a, b) => b - a) };
+            },
+          ),
+        summaries: async (_, folder, validity, uids) => {
+          if (!uids.length) return [];
+          return this.examine(client, folder, validity, async (client, uv) => {
+            const messages = await client.fetchAll(
+              uids.join(","),
+              { envelope: true, flags: true },
+              { uid: true },
+            );
+            const seen = new Set(
+              messages.filter((m) => m.envelope).map((m) => m.uid),
+            );
+            const missing = uids.filter((uid) => !seen.has(uid));
+            const resolved = missing.length
+              ? [
+                  ...messages.filter((m) => m.envelope),
+                  ...(await this.headerRows(client, missing)),
+                ]
+              : messages;
+            return resolved
+              .map((m) => summary(m, folder, uv))
+              .sort((a, b) => b.ref.uid - a.ref.uid);
+          });
+        },
+      }),
+    );
+  }
+  async folders(ctx: AccessContext) {
+    return this.searchSession(ctx, (reader) => reader.folders(ctx));
+  }
+  async search(ctx: AccessContext, folder: string, query: SearchObject) {
+    return this.searchSession(ctx, (reader) =>
+      reader.search(ctx, folder, query),
+    );
   }
   async summaries(
     ctx: AccessContext,
@@ -232,16 +381,9 @@ export class IMAPAdapter implements MailAdapter {
     uids: number[],
   ) {
     if (!uids.length) return [];
-    return this.mailbox(ctx, folder, validity, async (client, uv) => {
-      const messages = await client.fetchAll(
-        uids.join(","),
-        { envelope: true, flags: true },
-        { uid: true },
-      );
-      return messages
-        .map((m) => summary(m, folder, uv))
-        .sort((a, b) => b.ref.uid - a.ref.uid);
-    });
+    return this.searchSession(ctx, (reader) =>
+      reader.summaries(ctx, folder, validity, uids),
+    );
   }
   async read(ctx: AccessContext, ref: MailRef, maxChars: number) {
     return this.mailbox(
@@ -259,7 +401,7 @@ export class IMAPAdapter implements MailAdapter {
           },
           { uid: true },
         );
-        if (!message || !message.source)
+        if (!message || message.uid !== ref.uid || !message.source)
           throw new AppError(
             "NOT_FOUND",
             "The message is no longer available.",

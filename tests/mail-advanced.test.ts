@@ -84,6 +84,10 @@ class MemoryIMAP {
     this.rows.delete(this.key(ref));
     return dest;
   }
+  async display(ctx: any, ref: any) {
+    const { flags, revision } = await this.raw(ctx, ref);
+    return { ...(await this.read(ctx, ref)), flags, revision };
+  }
   async read(ctx: any, ref: any) {
     const r = await this.raw(ctx, ref),
       p = await simpleParser(r.source);

@@ -141,6 +141,13 @@ export function createServer(
         !app.enabledModules.includes(domain!)
       )
         continue;
+      // Only the legacy iCloud service accepts the original unscoped tools.
+      if (
+        domain === "mail" &&
+        Object.hasOwn(schemas, name) &&
+        !app.mail.hasPrimaryGrant()
+      )
+        continue;
       const definition = app.tools[name];
       if (
         definition &&

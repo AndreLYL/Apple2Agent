@@ -60,7 +60,7 @@ test("real ImapFlow protocol: EXAMINE, BODY.PEEK, Draft APPEND, UID search and s
           done('* LIST (\\Noselect) "/" ""\r\n');
         else if (command.startsWith("LIST"))
           done(
-            '* LIST (\\Inbox) "/" "INBOX"\r\n* LIST (\\Drafts) "/" "Drafts"\r\n',
+            '* LIST (\\Inbox) "/" "INBOX"\r\n* LIST (\\NoSelect \\HasChildren) "/" "Group"\r\n* LIST (\\Drafts) "/" "Drafts"\r\n',
           );
         else if (command.startsWith("EXAMINE") || command.startsWith("SELECT"))
           done(
@@ -130,6 +130,10 @@ test("real ImapFlow protocol: EXAMINE, BODY.PEEK, Draft APPEND, UID search and s
         ?.path,
       "Drafts",
     );
+    assert.equal(
+      (await adapter.folders(ctx)).find((f) => f.path === "Group")?.selectable,
+      false,
+    );
     const found = await adapter.search(ctx, "INBOX", { all: true });
     assert.deepEqual(found.uids, [1]);
     const message = await adapter.read(
@@ -156,4 +160,202 @@ test("real ImapFlow protocol: EXAMINE, BODY.PEEK, Draft APPEND, UID search and s
     for (const socket of sockets) socket.destroy();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test("regular display and writes share a revision, oversized mail can only be previewed", async () => {
+  const { AdvancedIMAPAdapter } =
+    await import("../src/adapters/imap-advanced.js");
+  const raw = Buffer.from(
+    "Subject: Test\r\nContent-Type: text/plain\r\n\r\nPreview",
+  );
+  let size = raw.length,
+    uid = 9;
+  let calls = 0;
+  const fake = {
+    on() {},
+    async connect() {
+      calls++;
+    },
+    close() {},
+    mailbox: { uidValidity: 7n },
+    async getMailboxLock(path: string, opts: { readOnly: boolean }) {
+      assert.equal(path, "INBOX");
+      assert.equal(opts.readOnly, true);
+      return { release() {} };
+    },
+    async fetchOne(_uid: number, q: any) {
+      if (q.source) return { uid, source: raw };
+      return {
+        uid,
+        size,
+        envelope: { subject: "Test" },
+        flags: new Set(),
+        modseq: 3n,
+      };
+    },
+  };
+  const cfg = config(),
+    ctx = {
+      ...cfg,
+      actor_id: "test",
+      capabilities: new Set(allCapabilities),
+      signal: AbortSignal.timeout(5000),
+    };
+  const adapter = new AdvancedIMAPAdapter(
+    cfg,
+    { get: async () => "fixture" },
+    () => fake as any,
+  );
+  const ref = { folder: "INBOX", uidvalidity: "7", uid: 9 };
+  const message = await adapter.display(ctx, ref);
+  assert.equal(calls, 1);
+  assert.equal(message.truncated, false);
+  assert.equal(message.revision, (await adapter.raw(ctx, ref)).revision);
+  size = 9 * 1024 * 1024;
+  const big = await adapter.display(ctx, ref);
+  assert.match(big.body_text, /Preview/);
+  assert.equal(big.truncated, true);
+  assert.equal(big.revision, undefined);
+  await assert.rejects(adapter.raw(ctx, ref), { code: "CONTENT_TOO_LARGE" });
+  uid = 10;
+  await assert.rejects(adapter.display(ctx, ref), { code: "NOT_FOUND" });
+});
+
+test("missing ENVELOPE falls back to selected headers for the same UID and keeps partial reads read-only", async () => {
+  const { AdvancedIMAPAdapter } =
+    await import("../src/adapters/imap-advanced.js");
+  const headers = Buffer.from(
+    "From: First <first@example.com>\nTo: second@example.com\nSubject: Recovered\nDate: Sat, 08 Feb 2020 07:06:05 +0000\n\n",
+  );
+  const source = Buffer.concat([headers, Buffer.from("Only body")]);
+  const attempts: string[] = [];
+  const fake = {
+    on() {},
+    async connect() {},
+    close() {},
+    mailbox: { uidValidity: 7n },
+    async getMailboxLock() {
+      return { release() {} };
+    },
+    async fetchOne(uid: number, q: any) {
+      if (q.envelope) return false;
+      return { uid, source };
+    },
+    async fetchAll(set: string, q: any) {
+      if (q.envelope)
+        return [{ uid: 3, envelope: { subject: "normal" }, flags: new Set() }];
+      attempts.push(set);
+      assert.ok(!q.source);
+      assert.deepEqual(q.headers, ["From", "To", "Cc", "Subject", "Date"]);
+      return [8, 2].map((uid) => ({
+        uid,
+        headers,
+        size: source.length + 1,
+        flags: new Set(),
+      }));
+    },
+  };
+  const cfg = config(),
+    ctx = {
+      ...cfg,
+      actor_id: "test",
+      capabilities: new Set(allCapabilities),
+      signal: AbortSignal.timeout(5000),
+    };
+  const adapter = new AdvancedIMAPAdapter(
+    cfg,
+    { get: async () => "fixture" },
+    () => fake as any,
+  );
+  const list = await adapter.summaries(ctx, "INBOX", "7", [3, 2]);
+  assert.deepEqual(
+    list.map((r) => r.ref.uid),
+    [3, 2],
+  );
+  assert.deepEqual(attempts, ["2"]);
+  assert.equal(list[1]!.subject, "Recovered");
+  assert.equal(list[1]!.date, "2020-02-08T07:06:05.000Z");
+  const ref = { folder: "INBOX", uidvalidity: "7", uid: 2 };
+  const display = await adapter.display(ctx, ref);
+  assert.match(display.body_text, /Only body/);
+  assert.equal(display.revision, undefined);
+  assert.equal(display.truncated, true);
+  assert.equal(display.revision_unavailable, "INCOMPLETE_DATA");
+  await assert.rejects(adapter.raw(ctx, ref), { code: "INCOMPLETE_DATA" });
+});
+
+test("QQ intersects separate search conditions and never sends an ignored TEXT condition", async () => {
+  const calls: any[] = [];
+  const fake = {
+    on() {},
+    async connect() {},
+    close() {},
+    mailbox: { uidValidity: 7n },
+    async getMailboxLock() {
+      return { release() {} };
+    },
+    async search(q: any) {
+      calls.push(q);
+      if (q.before) return [1, 2, 3, 4];
+      if (q.from === "person") return [2, 3, 4, 5];
+      if (q.subject === "word") return [1, 2, 4];
+      if (q.subject === "token") return [2, 5];
+      if (q.to === "token") return [3];
+      if (q.from === "token") return [1];
+      if (q.body === "token") return [2, 4];
+      return [];
+    },
+  };
+  const cfg = { ...config(), imap_host: "imap.qq.com" },
+    ctx = {
+      ...cfg,
+      actor_id: "test",
+      capabilities: new Set(allCapabilities),
+      signal: AbortSignal.timeout(5000),
+    };
+  const adapter = new IMAPAdapter(
+    cfg,
+    { get: async () => "fixture" },
+    () => fake as any,
+    true,
+  );
+  const result = await adapter.search(ctx, "INBOX", {
+    all: true,
+    before: "2026-02-01",
+    seen: false,
+    from: "person",
+    subject: "word",
+    text: "token",
+  });
+  assert.deepEqual(result.uids, [4, 2]);
+  assert.deepEqual(calls, [
+    { before: "2026-02-01", seen: false },
+    { from: "person" },
+    { subject: "word" },
+    { subject: "token" },
+    { from: "token" },
+    { to: "token" },
+    { body: "token" },
+  ]);
+  assert.deepEqual(
+    (await adapter.search(ctx, "INBOX", { text: "absent" })).uids,
+    [],
+  );
+  assert.deepEqual(
+    (await adapter.search(ctx, "INBOX", { text: "token" })).uids,
+    [5, 4, 3, 2, 1],
+  );
+  calls.length = 0;
+  const other = new IMAPAdapter(
+    { ...cfg, imap_host: "imap.example.org" },
+    { get: async () => "fixture" },
+    () => fake as any,
+    true,
+  );
+  await other.search(ctx, "INBOX", {
+    all: true,
+    subject: "word",
+    text: "token",
+  });
+  assert.deepEqual(calls, [{ all: true, subject: "word", text: "token" }]);
 });

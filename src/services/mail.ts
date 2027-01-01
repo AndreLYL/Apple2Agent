@@ -18,6 +18,20 @@ export class MailService {
     private refs: References,
     private operations: OperationStore,
   ) {}
+  hasPrimaryGrant() {
+    const accounts = this.config.hub?.mail_accounts;
+    return accounts === undefined || accounts.includes("icloud:primary");
+  }
+  private requirePrimary(ctx: AccessContext) {
+    if (!this.config.hub?.mail_accounts) return;
+    if (!this.hasPrimaryGrant())
+      throw new AppError(
+        "PERMISSION_DENIED",
+        "This legacy tool requires the primary iCloud Mail grant.",
+        "Use mail_list_accounts, then mail_search_messages and mail_get_message with the selected account.",
+      );
+    requireGrant(ctx, "mail_accounts", "icloud:primary");
+  }
   private view<T extends MailSummary>(message: T) {
     const { ref, ...fields } = message;
     return {
@@ -28,8 +42,7 @@ export class MailService {
   }
   async folders(ctx: AccessContext) {
     authorize(ctx, this.config, "mail:read");
-    if (this.config.hub?.mail_accounts)
-      requireGrant(ctx, "mail_accounts", "icloud:primary");
+    this.requirePrimary(ctx);
     return {
       folders: (await this.adapter.folders(ctx)).map((f) => ({
         ...f,
@@ -39,8 +52,7 @@ export class MailService {
   }
   async search(ctx: AccessContext, raw: Args<"mail_search">) {
     authorize(ctx, this.config, "mail:read");
-    if (this.config.hub?.mail_accounts)
-      requireGrant(ctx, "mail_accounts", "icloud:primary");
+    this.requirePrimary(ctx);
     const input = schemas.mail_search.parse(raw);
     if (
       input.since_date &&
@@ -84,16 +96,14 @@ export class MailService {
   }
   async read(ctx: AccessContext, raw: Args<"mail_read">) {
     authorize(ctx, this.config, "mail:read");
-    if (this.config.hub?.mail_accounts)
-      requireGrant(ctx, "mail_accounts", "icloud:primary");
+    this.requirePrimary(ctx);
     const input = schemas.mail_read.parse(raw);
     const ref = this.refs.decode<MailRef>("message", input.message_ref);
     return this.view(await this.adapter.read(ctx, ref, input.max_chars));
   }
   async draft(ctx: AccessContext, raw: Args<"mail_draft_create">) {
     authorize(ctx, this.config, "mail:draft:create");
-    if (this.config.hub?.mail_accounts)
-      requireGrant(ctx, "mail_accounts", "icloud:primary");
+    this.requirePrimary(ctx);
     const input = schemas.mail_draft_create.parse(raw);
     if (!this.config.sender_address)
       throw new AppError(

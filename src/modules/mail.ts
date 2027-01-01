@@ -1,5 +1,6 @@
 import { toolDescription } from "../core/tool-descriptions.js";
 import { z } from "zod";
+import { mailPage } from "../services/mail-page.js";
 import { MailChanges } from "../services/mail-changes.js";
 import { threadComponent } from "../core/mail-thread.js";
 import { searchText } from "../core/search-text.js";
@@ -550,6 +551,12 @@ export class MailModule implements Module {
       })),
     };
   }
+  private async display(ctx: AccessContext, account: string, token: string) {
+    const r = this.reference(ctx, account, token);
+    if (r.backend === "icloud")
+      return this.view(r, await this.imap.display(ctx, r.ref as MailRef));
+    return this.read(ctx, account, token);
+  }
   private async read(
     ctx: AccessContext,
     account: string,
@@ -610,34 +617,7 @@ export class MailModule implements Module {
         : ["INBOX"];
     if (a.since_date && a.before_date && a.since_date >= a.before_date)
       throw new AppError("INVALID_INPUT", "Search dates are reversed.");
-    const messages: any[] = [],
-      warnings: string[] = [];
-    let complete = true;
-    for (const folder of folders) {
-      if (account.backend === "mac-mail") {
-        const r = await this.mac(ctx, "search", {
-          ...a,
-          account_id: account.id,
-          folder,
-          since: a.since_date,
-          before: a.before_date,
-        });
-        complete = false;
-        messages.push(
-          ...r.messages.map((m: any) =>
-            this.view(
-              {
-                backend: account.backend,
-                account: account.id,
-                folder,
-                ref: { id: m.id, message_id: m.message_id },
-              },
-              m,
-            ),
-          ),
-        );
-        continue;
-      }
+    if (account.backend === "icloud") {
       const query: SearchObject = { all: true };
       for (const key of ["from", "subject", "text"] as const)
         if (a[key]) query[key] = a[key];
@@ -645,52 +625,56 @@ export class MailModule implements Module {
       if (a.flagged !== undefined) query.flagged = a.flagged;
       if (a.since_date) query.since = a.since_date;
       if (a.before_date) query.before = a.before_date;
-      try {
-        const found = await this.imap.search(ctx, folder, query);
-        if (found.uids.length > 2000) complete = false;
-        const rows = await this.imap.summaries(
-          ctx,
-          folder,
-          found.uidvalidity,
-          found.uids.slice(0, 2000),
-        );
-        const expectedUIDs = new Set(found.uids.slice(0, 2000));
-        const returned = new Map(
-          rows
-            .filter(
-              (m) =>
-                expectedUIDs.has(m.ref.uid) &&
-                m.ref.folder === folder &&
-                m.ref.uidvalidity === found.uidvalidity,
-            )
-            .map((m) => [m.ref.uid, m]),
-        );
-        if (
-          returned.size !== expectedUIDs.size ||
-          rows.length !== returned.size
-        ) {
-          complete = false;
-          warnings.push(
-            "Some messages disappeared or were not returned during the scan.",
-          );
-        }
-        messages.push(
-          ...[...returned.values()].map((m) =>
-            this.view(
-              {
-                backend: account.backend,
-                account: account.id,
-                folder,
-                ref: m.ref,
-              },
-              m,
-            ),
+      const page = await mailPage(
+        ctx,
+        this.imap,
+        this.refs,
+        a.account_id,
+        folders,
+        query,
+        a.limit ?? 50,
+        a.cursor,
+      );
+      return {
+        ...page,
+        ...(a.text && this.config.imap_host.toLowerCase() === "imap.qq.com"
+          ? { text_scope: ["subject", "from", "to", "body"] }
+          : {}),
+        messages: page.messages.map((m) =>
+          this.view(
+            {
+              backend: account.backend,
+              account: account.id,
+              folder: m.ref.folder,
+              ref: m.ref,
+            },
+            m,
           ),
-        );
-      } catch (e) {
-        warnings.push("A selected folder could not be read.");
-        complete = false;
-      }
+        ),
+      };
+    }
+    const messages: any[] = [];
+    for (const folder of folders) {
+      const r = await this.mac(ctx, "search", {
+        ...a,
+        account_id: account.id,
+        folder,
+        since: a.since_date,
+        before: a.before_date,
+      });
+      messages.push(
+        ...r.messages.map((m: any) =>
+          this.view(
+            {
+              backend: account.backend,
+              account: account.id,
+              folder,
+              ref: { id: m.id, message_id: m.message_id },
+            },
+            m,
+          ),
+        ),
+      );
     }
     messages.sort(
       (x, y) =>
@@ -707,12 +691,9 @@ export class MailModule implements Module {
     return {
       messages: page.items,
       next_cursor: page.next_cursor,
-      complete: complete && !page.next_cursor,
-      warnings,
-      result_scope:
-        account.backend === "icloud"
-          ? "selected_server_folders"
-          : "bounded_local_mail_sync",
+      complete: false,
+      warnings: [],
+      result_scope: "bounded_local_mail_sync",
       scanned_candidates: messages.length,
     };
   }
@@ -779,13 +760,13 @@ export class MailModule implements Module {
     }
     if (op === "folders") return this.folders(ctx, a.account_id);
     if (op === "search") return this.search(ctx, a);
-    if (op === "read") return this.read(ctx, a.account_id, a.message_ref);
+    if (op === "read") return this.display(ctx, a.account_id, a.message_ref);
     if (op === "reads")
       return {
         messages: await Promise.all(
           a.message_refs.map(async (r: string) => {
             try {
-              return await this.read(ctx, a.account_id, r);
+              return await this.display(ctx, a.account_id, r);
             } catch (e) {
               return {
                 message_ref: r,
