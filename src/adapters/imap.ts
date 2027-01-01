@@ -181,6 +181,47 @@ export class IMAPAdapter implements MailAdapter {
       client.close();
     }
   }
+  // Some providers omit specific messages from ENVELOPE responses even
+  // though their UID, headers and source are readable. Rebuild only those
+  // summaries, using the same read-only selection and the exact missing UIDs.
+  protected async headerRows(client: ImapFlow, uids: number[]) {
+    const wanted = new Set(uids);
+    const headers = await client.fetchAll(
+      uids.join(","),
+      {
+        headers: ["From", "To", "Cc", "Subject", "Date"],
+        flags: true,
+        size: true,
+      },
+      { uid: true },
+    );
+    const rows: FetchMessageObject[] = [];
+    for (const item of headers) {
+      if (!wanted.has(item.uid) || !item.headers) continue;
+      const p = await simpleParser(item.headers, {
+        skipHtmlToText: true,
+        skipTextToHtml: true,
+        skipImageLinks: true,
+      });
+      const addresses = (v: typeof p.to) =>
+        v
+          ? (Array.isArray(v) ? v : [v]).flatMap((f) =>
+              f.value.map(({ name, address }) => ({ name, address })),
+            )
+          : [];
+      rows.push({
+        ...item,
+        envelope: {
+          date: p.date,
+          subject: p.subject,
+          from: addresses(p.from),
+          to: addresses(p.to),
+          cc: addresses(p.cc),
+        },
+      });
+    }
+    return rows;
+  }
   protected validity(client: ImapFlow) {
     return client.mailbox ? String(client.mailbox.uidValidity) : "";
   }
@@ -262,7 +303,17 @@ export class IMAPAdapter implements MailAdapter {
               { envelope: true, flags: true },
               { uid: true },
             );
-            return messages
+            const seen = new Set(
+              messages.filter((m) => m.envelope).map((m) => m.uid),
+            );
+            const missing = uids.filter((uid) => !seen.has(uid));
+            const resolved = missing.length
+              ? [
+                  ...messages.filter((m) => m.envelope),
+                  ...(await this.headerRows(client, missing)),
+                ]
+              : messages;
+            return resolved
               .map((m) => summary(m, folder, uv))
               .sort((a, b) => b.ref.uid - a.ref.uid);
           });

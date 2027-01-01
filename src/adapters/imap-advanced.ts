@@ -33,11 +33,13 @@ export class AdvancedIMAPAdapter extends IMAPAdapter {
     allowPreview: boolean,
   ) {
     return this.mailbox(ctx, ref.folder, ref.uidvalidity, async (client) => {
-      const meta = await client.fetchOne(
+      let meta = await client.fetchOne(
         ref.uid,
         { size: true, flags: true, envelope: true },
         { uid: true },
       );
+      if (!meta || !meta.envelope)
+        meta = (await this.headerRows(client, [ref.uid]))[0] ?? false;
       if (!meta || meta.uid !== ref.uid)
         throw new AppError("NOT_FOUND", "Message is no longer available.");
       const oversized = (meta.size ?? Infinity) > max;
@@ -51,15 +53,16 @@ export class AdvancedIMAPAdapter extends IMAPAdapter {
         { source: { maxLength: oversized ? 256 * 1024 : max } },
         { uid: true },
       );
-      if (
-        !m ||
-        m.uid !== ref.uid ||
-        !m.source ||
-        (!oversized && (meta.size ?? 0) > m.source.length)
-      )
+      if (!m || m.uid !== ref.uid || !m.source?.length)
         throw new AppError(
-          "CONTENT_TOO_LARGE",
-          "Incomplete MIME source cannot be processed.",
+          "INCOMPLETE_DATA",
+          "The requested message source is unavailable.",
+        );
+      const incomplete = (meta.size ?? Infinity) !== m.source.length;
+      if (incomplete && !allowPreview)
+        throw new AppError(
+          "INCOMPLETE_DATA",
+          "The message size and source length differ. A full revision is unavailable.",
         );
       const flags = [...(meta.flags ?? [])].sort();
       return {
@@ -67,14 +70,15 @@ export class AdvancedIMAPAdapter extends IMAPAdapter {
         source: m.source,
         flags,
         modseq: meta.modseq?.toString(),
-        revision: oversized
-          ? undefined
-          : hash([
-              ref,
-              flags,
-              meta.modseq?.toString(),
-              hash(m.source.toString("base64")),
-            ]),
+        revision:
+          oversized || incomplete
+            ? undefined
+            : hash([
+                ref,
+                flags,
+                meta.modseq?.toString(),
+                hash(m.source.toString("base64")),
+              ]),
       };
     });
   }
@@ -111,7 +115,12 @@ export class AdvancedIMAPAdapter extends IMAPAdapter {
       flags,
       ...(revision
         ? { revision }
-        : { revision_unavailable: "CONTENT_TOO_LARGE" }),
+        : {
+            revision_unavailable:
+              (meta.size ?? Infinity) > 8 * 1024 * 1024
+                ? "CONTENT_TOO_LARGE"
+                : "INCOMPLETE_DATA",
+          }),
     };
   }
   async appendRaw(

@@ -185,7 +185,13 @@ test("regular display and writes share a revision, oversized mail can only be pr
     },
     async fetchOne(_uid: number, q: any) {
       if (q.source) return { uid, source: raw };
-      return { uid, size, flags: new Set(), modseq: 3n };
+      return {
+        uid,
+        size,
+        envelope: { subject: "Test" },
+        flags: new Set(),
+        modseq: 3n,
+      };
     },
   };
   const cfg = config(),
@@ -213,4 +219,67 @@ test("regular display and writes share a revision, oversized mail can only be pr
   await assert.rejects(adapter.raw(ctx, ref), { code: "CONTENT_TOO_LARGE" });
   uid = 10;
   await assert.rejects(adapter.display(ctx, ref), { code: "NOT_FOUND" });
+});
+
+test("missing ENVELOPE falls back to selected headers for the same UID and keeps partial reads read-only", async () => {
+  const { AdvancedIMAPAdapter } =
+    await import("../src/adapters/imap-advanced.js");
+  const headers = Buffer.from(
+    "From: First <first@example.com>\nTo: second@example.com\nSubject: Recovered\nDate: Sat, 08 Feb 2020 07:06:05 +0000\n\n",
+  );
+  const source = Buffer.concat([headers, Buffer.from("Only body")]);
+  const attempts: string[] = [];
+  const fake = {
+    on() {},
+    async connect() {},
+    close() {},
+    mailbox: { uidValidity: 7n },
+    async getMailboxLock() {
+      return { release() {} };
+    },
+    async fetchOne(uid: number, q: any) {
+      if (q.envelope) return false;
+      return { uid, source };
+    },
+    async fetchAll(set: string, q: any) {
+      if (q.envelope)
+        return [{ uid: 3, envelope: { subject: "normal" }, flags: new Set() }];
+      attempts.push(set);
+      assert.ok(!q.source);
+      assert.deepEqual(q.headers, ["From", "To", "Cc", "Subject", "Date"]);
+      return [8, 2].map((uid) => ({
+        uid,
+        headers,
+        size: source.length + 1,
+        flags: new Set(),
+      }));
+    },
+  };
+  const cfg = config(),
+    ctx = {
+      ...cfg,
+      actor_id: "test",
+      capabilities: new Set(allCapabilities),
+      signal: AbortSignal.timeout(5000),
+    };
+  const adapter = new AdvancedIMAPAdapter(
+    cfg,
+    { get: async () => "fixture" },
+    () => fake as any,
+  );
+  const list = await adapter.summaries(ctx, "INBOX", "7", [3, 2]);
+  assert.deepEqual(
+    list.map((r) => r.ref.uid),
+    [3, 2],
+  );
+  assert.deepEqual(attempts, ["2"]);
+  assert.equal(list[1]!.subject, "Recovered");
+  assert.equal(list[1]!.date, "2020-02-08T07:06:05.000Z");
+  const ref = { folder: "INBOX", uidvalidity: "7", uid: 2 };
+  const display = await adapter.display(ctx, ref);
+  assert.match(display.body_text, /Only body/);
+  assert.equal(display.revision, undefined);
+  assert.equal(display.truncated, true);
+  assert.equal(display.revision_unavailable, "INCOMPLETE_DATA");
+  await assert.rejects(adapter.raw(ctx, ref), { code: "INCOMPLETE_DATA" });
 });
